@@ -71,9 +71,9 @@ func _build_environment() -> void:
 	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = Color(0.2, 0.27, 0.36)
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_BG
-	_env.ambient_light_energy = 1.0
+	_env.ambient_light_energy = 0.9
 	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	_env.tonemap_exposure = 1.0
+	_env.tonemap_exposure = 0.92
 	_env.ssao_enabled = true
 	_env.ssao_radius = 0.25
 	_env.ssao_intensity = 1.4
@@ -85,9 +85,9 @@ func _build_environment() -> void:
 	_env.sdfgi_max_distance = 6.0
 	_env.volumetric_fog_enabled = true
 	_env.volumetric_fog_density = 0.005
-	_env.volumetric_fog_albedo = Color(0.55, 0.75, 0.8, 1.0)
-	_env.volumetric_fog_emission = Color(0.02, 0.05, 0.06, 1.0)
-	_env.volumetric_fog_ambient_inject = 0.35
+	_env.volumetric_fog_albedo = Color(0.48, 0.62, 0.66, 1.0)
+	_env.volumetric_fog_emission = Color(0.008, 0.02, 0.025, 1.0)
+	_env.volumetric_fog_ambient_inject = 0.28
 	_env.fog_enabled = false
 	_env.glow_enabled = true
 	_env.glow_intensity = 0.25
