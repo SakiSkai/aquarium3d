@@ -35,6 +35,8 @@ var _pause_overlay: CanvasLayer
 var _pause_test := false
 var _pt := 0.0
 var _pt_stage := 0
+var _shot_view := ""          # --shot-view=default|duck|fish screenshot harness
+var _sv_done := false
 
 func _ready() -> void:
 	randomize()
@@ -48,6 +50,12 @@ func _ready() -> void:
 	_auto_shot = "--auto-shot" in OS.get_cmdline_user_args() or "--auto-shot" in OS.get_cmdline_args()
 	_rt = "--rt" in OS.get_cmdline_user_args() or "--rt" in OS.get_cmdline_args()
 	_pause_test = "--pause-test" in OS.get_cmdline_user_args() or "--pause-test" in OS.get_cmdline_args()
+	var _all_args := OS.get_cmdline_user_args() + OS.get_cmdline_args()
+	for a in _all_args:
+		if a.begins_with("--shot-view="):
+			_shot_view = a.substr(12)
+	if _shot_view != "":
+		print("[diag] shot-view harness: ", _shot_view)
 	# Always processable so ESC can toggle pause back OFF: pausable nodes get no
 	# input callbacks while the tree is paused, so without this ESC-to-resume
 	# would be dead while paused. Simulation updates are gated in _process.
@@ -608,6 +616,21 @@ func _process(delta: float) -> void:
 			_pt_stage = 3
 			_inject_esc()
 		elif _pt > 3.6 and _pt_stage == 3:
+			get_tree().quit(0)
+	if _shot_view != "":
+		_shot_timer += delta
+		if _shot_timer > 2.5 and _shot_stage == 0:
+			# Let the school settle, then engage the requested view.
+			_shot_stage = 1
+			if _shot_view == "duck":
+				_toggle_duck_cam()
+			elif _shot_view == "fish":
+				_toggle_fish_cam()
+		elif _shot_timer > 3.5 and _shot_stage == 1:
+			_shot_stage = 2
+			_sv_done = true
+			_take_screenshot("view_" + _shot_view)
+		elif _shot_timer > 4.5 and _shot_stage == 2:
 			get_tree().quit(0)
 	_update_wake()
 	if _auto_shot:

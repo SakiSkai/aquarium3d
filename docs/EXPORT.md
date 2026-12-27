@@ -38,3 +38,7 @@ cmd /c ".\tools\godot\Godot_console.exe --headless --path . --export-release ""W
 Run the exported exe with `--auto-shot`; it takes 3 screenshots (orbit_01,
 underwater_01, orbit_02) and quits after ~7.5 s. A healthy run has an
 empty stderr and a diag report on stdout ending with the scene child census.
+
+The `--shot-view=<default|duck|fish>` harness (scripts/main.gd) warms up for
+2.5 s, engages the requested camera view, takes one screenshot
+(`screenshots/view_<name>.png`) and quits after ~4.5 s.

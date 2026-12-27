@@ -6,10 +6,9 @@ a rubber-duck companion that rides the actual wave field, an RGB LED strip, and 
 VHS-style pause screen. Everything you see is generated or animated at runtime —
 there are no pre-baked videos or post-processing blurs.
 
-![Orbit view](docs/img/orbit_01.png)
-![Underwater view](docs/img/underwater_01.png)
-![VHS pause screen](docs/img/paused_vhs.png)
-![Duck close-up](docs/img/float_duck_front.png)
+![Default view](docs/img/default_view.png)
+![Duck view](docs/img/duck_view.png)
+![Fish view](docs/img/fish_view.png)
 
 | | |
 |---|---|
@@ -68,7 +67,8 @@ Fly camera (`scripts/fly_camera.gd`): `WASD` move, `Space`/`Shift` up/down,
 
 Command-line flags: `--auto-shot` (headless-style screenshot smoke test),
 `--rt` (ray-tracing extension, see Experimental), `--pause-test`,
-`--iso=<species>` (filter spawned fish).
+  (`--auto-shot`, `--rt`, `--pause-test`, `--shot-view=<default|duck|fish>`,
+  `--iso=<species>`).
 
 ## Requirements
 
