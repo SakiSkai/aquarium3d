@@ -1,0 +1,1 @@
+4.8-stable (downloaded 2026-12-26, source: github godotengine/godot releases, MIT License)

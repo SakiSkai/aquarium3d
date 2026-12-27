@@ -1,0 +1,44 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4070
+
+[diag] iso filter: []
+[diag] bubble scale_amount_min=0.69999998807907
+[diag] rubber duck afloat
+[diag] fish spawned: 9
+[diag] active cam world=(0.0, 0.72, 1.6) fov=75.0 near=0.05000000074506 far=150.0
+[diag]   mesh child "@MeshInstance3D@3" size=(79.90939, 80.0, 79.90939) center=(0.0, 0.0, 0.0)
+[diag]   mesh child "@MeshInstance3D@5" size=(1.2, 0.012, 0.5) center=(0.0, 0.006, 0.0)
+[diag]   mesh child "@MeshInstance3D@6" size=(1.2, 0.6, 0.012) center=(0.0, 0.3, -0.244)
+[diag]   mesh child "@MeshInstance3D@7" size=(1.2, 0.6, 0.012) center=(0.0, 0.3, 0.244)
+[diag]   mesh child "@MeshInstance3D@8" size=(0.012, 0.6, 0.476) center=(-0.594, 0.3, 0.0)
+[diag]   mesh child "@MeshInstance3D@9" size=(0.012, 0.6, 0.476) center=(0.594, 0.3, 0.0)
+[diag]   mesh child "@MeshInstance3D@10" size=(0.014, 0.6, 0.014) center=(-0.593, 0.3, -0.243)
+[diag]   mesh child "@MeshInstance3D@11" size=(0.014, 0.6, 0.014) center=(-0.593, 0.3, 0.243)
+[diag]   mesh child "@MeshInstance3D@12" size=(0.014, 0.6, 0.014) center=(0.593, 0.3, -0.243)
+[diag]   mesh child "@MeshInstance3D@13" size=(0.014, 0.6, 0.014) center=(0.593, 0.3, 0.243)
+[diag]   mesh child "@MeshInstance3D@14" size=(1.214, 0.014, 0.014) center=(0.0, 0.6, -0.25)
+[diag]   mesh child "@MeshInstance3D@15" size=(1.214, 0.014, 0.014) center=(0.0, 0.6, 0.25)
+[diag]   mesh child "@MeshInstance3D@16" size=(0.014, 0.014, 0.514) center=(-0.6, 0.6, 0.0)
+[diag]   mesh child "@MeshInstance3D@17" size=(0.014, 0.014, 0.514) center=(0.6, 0.6, 0.0)
+[diag]   mesh child "@MeshInstance3D@18" size=(1.175999, 0.0, 0.476) center=(0.0, 0.013, 0.0)
+[diag]   subtree "namaqualand_boulder_02" size=(0.861648, 0.300348, 0.42) center=(-0.157176, 0.150174, 0.028)
+[diag]   subtree "namaqualand_rocks_01" size=(1.05, 0.110555, 0.1573) center=(-0.063, 0.055277, -0.059999)
+[diag]   subtree "pachira_aquatica_01" size=(0.85, 0.235618, 0.123378) center=(0.163, 0.117809, 0.108563)
+[diag]   subtree "@Node3D@19" size=(0.741073, 0.235618, 0.59037) center=(-0.194848, 0.117809, -0.001801)
+[diag]   mesh child "@MeshInstance3D@20" size=(1.176001, 0.0, 0.476) center=(-0.0, 0.54, 0.0)
+[diag]   mesh child "@MeshInstance3D@21" size=(1.176, 0.528, 0.476) center=(0.0, 0.276, 0.0)
+[diag]   subtree "@Node3D@23" size=(0.039708, 0.0475, 0.05831) center=(0.0, 0.01675, -0.003345)
+[diag]   subtree "@Node3D@33" size=(1.176, 0.01, 0.476) center=(0.0, 0.584, 0.0)
+[diag]   subtree "@Node3D@56" size=(0.027795, 0.044995, 0.077081) center=(0.122125, 0.150925, 0.139508)
+[diag]   subtree "@Node3D@58" size=(0.027795, 0.044995, 0.077081) center=(-0.359163, 0.076348, 0.041099)
+[diag]   subtree "@Node3D@60" size=(0.027795, 0.044995, 0.077081) center=(-0.390906, 0.214554, 0.110627)
+[diag]   subtree "@Node3D@62" size=(0.027795, 0.044995, 0.077081) center=(0.286028, 0.153351, -0.034608)
+[diag]   subtree "@Node3D@64" size=(0.027795, 0.044995, 0.077081) center=(-0.407063, 0.046862, -0.050129)
+[diag]   subtree "@Node3D@66" size=(0.035207, 0.056993, 0.097636) center=(0.008168, 0.167613, 0.025795)
+[diag]   subtree "@Node3D@68" size=(0.035207, 0.056993, 0.097636) center=(0.376278, 0.065245, 0.000575)
+[diag]   subtree "@Node3D@70" size=(0.035207, 0.056993, 0.097636) center=(-0.361768, 0.344052, 0.113423)
+[diag]   subtree "@Node3D@72" size=(0.07412, 0.119986, 0.205549) center=(0.16345, 0.320348, -0.057411)
+[diag] direct children: { "MeshInstance3D": 17, "WorldEnvironment": 1, "Node3D": 16, "CPUParticles3D": 1, "DirectionalLight3D": 1, "OmniLight3D": 1, "Camera3D": 1, "CanvasLayer": 1 }
+screenshot: res://screenshots/orbit_01.png
+screenshot: res://screenshots/underwater_01.png
+screenshot: res://screenshots/orbit_02.png
