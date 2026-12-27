@@ -10,7 +10,7 @@ const TANK_H := 0.6
 const GLASS_T := 0.012
 
 const LIGHT_COUNT := 5
-const LIGHT_BASE_ENERGY := 1.0
+const LIGHT_BASE_ENERGY := 0.45
 
 var _mats: Array = []        # one ShaderMaterial per strip bar
 var _mphases: Array = []     # per-bar hue offset (chase)
@@ -61,7 +61,7 @@ func _build_underwater_lights() -> void:
 		l.position = Vector3(lerpf(-hx, hx, f), TANK_H - 0.05, 0.0)
 		l.light_energy = LIGHT_BASE_ENERGY
 		l.omni_range = 0.55
-		l.light_volumetric_fog_energy = 0.9   # colored god rays through the fog
+		l.light_volumetric_fog_energy = 0.3   # colored god rays through the fog
 		l.shadow_enabled = false
 		add_child(l)
 		_lights.append(l)
@@ -89,7 +89,7 @@ func _process(delta: float) -> void:
 	for i in _mats.size():
 		var m := _mats[i] as ShaderMaterial
 		m.set_shader_parameter("hue_base", _hue + _mphases[i])
-		m.set_shader_parameter("intensity", 2.8 * _level)
+		m.set_shader_parameter("intensity", 1.0 * _level)
 	for i in _lights.size():
 		var l := _lights[i] as OmniLight3D
 		var h := fmod(_hue + float(_phases[i]), 1.0)
