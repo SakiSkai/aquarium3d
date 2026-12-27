@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="PackedScene" path="res://AquariumDuck.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://Duck3D_AstraLight/AquariumDuck.tscn" id="1"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
 sky_top_color = Color(0.13,0.42,0.66,1)
