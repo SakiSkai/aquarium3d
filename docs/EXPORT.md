@@ -1,12 +1,13 @@
 # Export pipeline — standalone portable Windows .exe
 
 ## Deliverable
-- `C:\AI\aquarium3d\build\Aquarium3D.exe` — **single self-contained file** (~164 MB).
+- `build/Aquarium3D.exe` — **single self-contained file** (~164 MB).
   All PCK data (HDRI, textures, glTF models, shaders) is embedded inside the exe.
   No installer, no external files, no Godot runtime needed on the target machine.
   Copy the one file anywhere (USB stick, another PC) and double-click to play.
-- `C:\AI\aquarium3d\Play-Aquarium3D.bat` — dev convenience launcher (runs the
-  project through the portable editor binary; not needed for distribution).
+- `Play-Aquarium3D.bat` — dev convenience launcher (runs the
+  project through a portable 4.8 engine binary placed at
+  `tools\godot\`; not needed for distribution).
 
 ## Requirements on the build machine
 - Portable Godot **4.8.stable.official.6b1d9928d** in `tools\godot\` (pinned in `tools\VERSION.txt`).
@@ -18,7 +19,7 @@
 
 ## Build command
 ```
-cmd /c "cd /d C:\AI\aquarium3d && .\tools\godot\Godot.exe --headless --path . --export-release ""Windows Desktop"" build\Aquarium3D.exe"
+cmd /c ".\tools\godot\Godot_console.exe --headless --path . --export-release ""Windows Desktop"" build\Aquarium3D.exe"
 ```
 
 ## Hard rules learned the hard way
