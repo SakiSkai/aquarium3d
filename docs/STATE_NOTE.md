@@ -37,3 +37,15 @@ Fix shipped: dome/water/led/fish shaders are now fragment-only (no vertex()).
 - Run: cmd /c ".\tools\godot\Godot_console.exe --path . --auto-shot 2> err 1> out"; 0/133 B stderr OK.
 - Edit tool: PUT ranges need trailing colon AND every body row prefixed '+', body on own lines.
 - User's visible windows are my --auto-shot launches; keep brief, apologize.
+
+## Photorealism pass (2026-12-27) — engine API facts discovered by probing
+- Skeleton3D.add_bone takes ONE arg (name: String) in this build; hierarchy via set_bone_parent(bone, parent).
+- Mesh skin arrays: Mesh.ARRAY_BONES (PackedInt32Array, 4/vert) + Mesh.ARRAY_WEIGHTS (PackedFloat32Array, 4/vert). NOT ARRAY_BONE_INDICES; weights are float32, not PackedVector4.
+- Vector4(x,y,z,w) constructor exists; PackedVector4() does not.
+- StandardMaterial3D has no 'specular' property (Godot 3 remnant warning); use clearcoat.
+- WorldEnvironment.compositor (Compositor) -> compositor_effects array hosts CompositorEffect at runtime; effect sets EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT itself.
+- True_Ray_Tracing addon vendored (addons/True_Ray_Tracing, MIT, pure GDScript). --rt flag attaches it in hybrid mode; hardware RT accel structures REJECTED on this stack ('OpTypeAccelerationStructureKHR is not supported yet') -> RT inert here, degrades gracefully.
+- Fish now skinned: 9-bone rig, traveling wave posed per-frame in fish.gd (_pose_skeleton). Verified: 0 stderr lines, 336.6 fps (baseline 337.8).
+- Water/glass shaders now physical: Schlick F0 from IOR (water 1.333, glass 1.51), Beer-Lambert absorption, GGX specular.
+- Duck rides the same analytic ripple field as the water shader (duck.gd _wave_height/_wave_gradient mirror water.gdshader).
+- Full report: docs/FINAL_REPORT.md

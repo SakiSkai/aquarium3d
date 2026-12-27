@@ -1,6 +1,12 @@
 extends Node3D
-## A single fish: procedural mesh + boid-lite steering (wander, wall avoid,
-## loose schooling with same-species peers, banking roll, speed-tied undulation).
+## A single fish: procedural skinned mesh + Skeleton3D traveling body wave +
+## boid-lite steering (wander, wall avoid, loose schooling, banking roll).
+##
+## Undulation is a REAL traveling wave: 9 bones (head, 4 spine, 2 caudal,
+## 2 pectoral) are posed procedurally every frame; the phase lag between
+## bones propagates the wave from head toward tail, amplitude growing
+## posteriorly, frequency tied to swim speed. Pectoral fins flap gently;
+## the head stays stable. Skinning weights come from fish_mesh.gd.
 
 const FishMeshBuilderScript := preload("res://scripts/fish_mesh.gd")
 
@@ -9,9 +15,20 @@ const TANK_D := 0.5
 const GLASS_T := 0.012
 const WATER_Y := 0.54
 
+# Bone indices (must match fish_mesh.gd BONE_ORDER).
+const B_ROOT := 0
+const B_SPINE := 1        # first spine bone index
+const B_SPINE_COUNT := 4  # spine bones 1..4
+const B_CAUDAL0 := 5
+const B_CAUDAL1 := 6
+const B_PECTL := 7
+const B_PECTR := 8
+const B_COUNT := 9
+
 var species: Dictionary = {}
 
 var _mi: MeshInstance3D
+var _skel: Skeleton3D
 var _mat: ShaderMaterial
 var vel := Vector3.ZERO
 var _rng := RandomNumberGenerator.new()
@@ -23,8 +40,12 @@ var _peers_cached := false
 var _roll := 0.0
 var _prev_fwd := Vector3.FORWARD
 var _t := 0.0
-var _und_speed := 6.0   # body wiggle frequency
+var _und_speed := 6.0   # body wiggle frequency (rad/s at cruise)
 var _wig_phase := 0.0
+var _flap_phase := 0.0
+var _L := 0.06
+var _H := 0.018
+var _W := 0.01
 
 var _hx: float
 var _hz: float
@@ -39,15 +60,22 @@ func _ready() -> void:
 	_y_max = WATER_Y - 0.02
 
 	var s: float = float(species.get("size", 0.03))
-	var L := s * 4.0
+	_L = s * 4.0
+	_H = _L * 0.30
+	_W = _L * 0.16
 	var mesh := FishMeshBuilderScript.build({
-		"len": L, "height": L * 0.30, "width": L * 0.16,
+		"len": _L, "height": _H, "width": _W,
 		"segs": 26, "ring": 10,
 	})
+	_skel = Skeleton3D.new()
+	_skel.name = "Skeleton3D"
+	add_child(_skel)
+	_setup_bones()
+
 	_mi = MeshInstance3D.new()
 	_mi.mesh = mesh
 	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_mi)
+	_skel.add_child(_mi)
 
 	_mat = ShaderMaterial.new()
 	_mat.shader = load("res://shaders/fish.gdshader")
@@ -55,7 +83,8 @@ func _ready() -> void:
 	_mat.set_shader_parameter("col_side", species.get("side", Color.GRAY))
 	_mat.set_shader_parameter("col_belly", species.get("belly", Color.WHITE))
 	_mat.set_shader_parameter("col_fin", species.get("fin", Color.LIGHT_GRAY))
-	_mat.set_shader_parameter("body_len", L)
+	_mat.set_shader_parameter("body_len", _L)
+	_mat.set_shader_parameter("iridescence", species.get("iridescence", 0.25))
 	_und_speed = randf_range(4.5, 7.5)
 	_wig_phase = _rng.randf() * TAU
 	_mi.material_override = _mat
@@ -65,6 +94,69 @@ func _ready() -> void:
 	_pick_target()
 	vel = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.2, 0.2), _rng.randf_range(-1, 1)).normalized() * float(species.get("speed", 0.1))
 	add_to_group("fish")
+
+# Bone rest positions: on the body axis (x=0, y=0), z from body parameter t.
+func _bone_z(t: float) -> float:
+	return -_L * 0.5 + t * _L
+func _setup_bones() -> void:
+	# This engine build: add_bone(name: String) -> int; hierarchy via
+	# set_bone_parent(bone_idx, parent_idx). Order of addition == bone index.
+	# Hierarchy: root -> spine0..3 -> caudal0 -> caudal1; pectL/R under root.
+	var idx := _skel.add_bone("root")
+	assert(idx == B_ROOT)
+	var parent := B_ROOT
+	for i in range(B_SPINE_COUNT):
+		var b := _skel.add_bone("spine%d" % i)
+		_skel.set_bone_parent(b, parent)
+		parent = b
+	var c0 := _skel.add_bone("caudal0")
+	_skel.set_bone_parent(c0, parent)
+	var c1 := _skel.add_bone("caudal1")
+	_skel.set_bone_parent(c1, c0)
+	var pl := _skel.add_bone("pectL")
+	_skel.set_bone_parent(pl, B_ROOT)
+	var pr := _skel.add_bone("pectR")
+	_skel.set_bone_parent(pr, B_ROOT)
+	assert(_skel.get_bone_count() == B_COUNT)
+	for i in range(B_COUNT):
+		var z := 0.0
+		match i:
+			B_ROOT: z = _bone_z(0.08)
+			B_CAUDAL0: z = _bone_z(0.93)
+			B_CAUDAL1: z = _bone_z(1.02)
+			B_PECTL, B_PECTR:
+				var side := -1.0 if i == B_PECTL else 1.0
+				_skel.set_bone_rest(i, Transform3D(Basis.IDENTITY, Vector3(side * _W * 0.6, -_H * 0.1, _bone_z(0.16))))
+				continue
+		_skel.set_bone_rest(i, Transform3D(Basis.IDENTITY, Vector3(0, 0, z)))
+
+# Pose the skeleton with a traveling body wave. Called every frame.
+func _pose_skeleton(spd: float, cruise: float) -> void:
+	var phase := _wig_phase
+	# Amplitude envelope grows toward the tail; head bone stays ~stable.
+	var amp_base := 0.10 * clampf(spd / maxf(cruise, 0.001), 0.4, 2.0)
+	var lag := 0.95 # radians of phase delay per bone
+	# Spine chain: cumulative yaw rotation about each bone's local Y.
+	for i in range(B_SPINE_COUNT):
+		var k := float(i + 1)
+		var env := pow(k / float(B_SPINE_COUNT), 1.35)
+		var ang := sin(phase - lag * k) * amp_base * env
+		# Gentle vertical undulation component (smaller).
+		var vang := sin(phase - lag * k + 0.6) * amp_base * env * 0.3
+		var xform := Transform3D(Basis(Vector3.UP, ang) * Basis(Vector3.RIGHT, vang), Vector3(0, 0, _bone_z(FishMeshBuilderScript.BONE_T[B_SPINE + i])))
+		_skel.set_bone_global_pose(B_SPINE + i, xform)
+	# Caudal bones add tail flick on top of the chain.
+	var c0 := sin(phase - lag * (B_SPINE_COUNT + 0.5)) * amp_base * 1.6
+	var c1 := sin(phase - lag * (B_SPINE_COUNT + 1.6)) * amp_base * 2.2
+	_skel.set_bone_global_pose(B_CAUDAL0, Transform3D(Basis(Vector3.UP, c0), Vector3(0, 0, _bone_z(0.93))))
+	_skel.set_bone_global_pose(B_CAUDAL1, Transform3D(Basis(Vector3.UP, c1), Vector3(0, 0, _bone_z(1.02))))
+	# Root bone: tiny corrective counter-roll for stability.
+	_skel.set_bone_global_pose(B_ROOT, Transform3D(Basis(Vector3.UP, sin(phase - lag * 0.4) * amp_base * 0.08), Vector3(0, 0, _bone_z(0.08))))
+	# Pectoral fins: slow gentle flap around the forward (Z) axis, phase-offset per side.
+	var flap := sin(_flap_phase) * 0.35
+	var flap2 := sin(_flap_phase + 1.1) * 0.35
+	_skel.set_bone_global_pose(B_PECTL, Transform3D(Basis(Vector3.FORWARD, flap) * Basis(Vector3.UP, 0.15), Vector3(-_W * 0.6, -_H * 0.1, _bone_z(0.16))))
+	_skel.set_bone_global_pose(B_PECTR, Transform3D(Basis(Vector3.FORWARD, flap2) * Basis(Vector3.UP, -0.15), Vector3(_W * 0.6, -_H * 0.1, _bone_z(0.16))))
 
 func _pick_target() -> void:
 	_target = Vector3(
@@ -180,8 +272,9 @@ func _process(delta: float) -> void:
 	if absf(_roll) > 0.001:
 		var q := Quaternion(basis) * Quaternion(Vector3(0, 0, 1), _roll)
 		basis = Basis(q)
-	# Body undulation: speed-tied yaw wiggle. (The fish shader is fragment-only
-	# by necessity — vertex() writes silently kill the draw in this engine build.)
-	var amp := clampf(spd / maxf(cruise, 0.001), 0.35, 2.2)
-	basis = basis * Basis(Vector3.UP, sin(_t * _und_speed + _wig_phase) * 0.05 * amp)
 	self.basis = basis
+
+	# --- skeletal traveling wave (speed-tied frequency & amplitude) ---
+	_wig_phase += delta * _und_speed * clampf(spd / maxf(cruise, 0.001), 0.5, 2.2)
+	_flap_phase += delta * clampf(_und_speed * 0.45, 1.5, 4.0)
+	_pose_skeleton(spd, cruise)

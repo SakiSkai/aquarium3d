@@ -19,11 +19,15 @@ var _auto_shot := false
 var _shot_timer := 0.0
 var _shot_stage := 0
 var _t := 0.0
+var _fps_frames := 0
+var _fps_time := 0.0
 var _fish: Array = []
 var _water_mat: ShaderMaterial
 var _sand_mat: ShaderMaterial
 var _glass_mat: ShaderMaterial
 var _rgb: Node3D
+var _rt := false
+var _we: WorldEnvironment
 var _ui: CanvasLayer
 var _iso: Array = []
 
@@ -37,6 +41,7 @@ func _ready() -> void:
 			_iso = a.substr(6).split(",")
 	print("[diag] iso filter: ", _iso)
 	_auto_shot = "--auto-shot" in OS.get_cmdline_user_args() or "--auto-shot" in OS.get_cmdline_args()
+	_rt = "--rt" in OS.get_cmdline_user_args() or "--rt" in OS.get_cmdline_args()
 	_build_environment()
 	_build_tank()
 	_build_substrate_and_decor()
@@ -103,6 +108,27 @@ func _build_environment() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
+	_we = we
+	if _rt:
+		_attach_ray_tracing(we)
+
+# Opt-in hardware ray tracing (Mode A): True_Ray_Tracing CompositorEffect in
+# hybrid mode — keeps Godot's own image (so custom shaders still render) and
+# adds ray-traced soft shadows + one-bounce GI on top.
+func _attach_ray_tracing(we: WorldEnvironment) -> void:
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null or not rd.has_feature(RenderingDevice.SUPPORTS_RAYTRACING_PIPELINE):
+		push_warning("[rt] hardware ray tracing unavailable on this device; continuing without it")
+		return
+	var eff: CompositorEffect = load("res://addons/True_Ray_Tracing/RayTracing.gd").new()
+	eff.hybrid_mode = true
+	var comp := Compositor.new()
+	comp.compositor_effects = [eff]
+	we.compositor = comp
+	print("[rt] hybrid hardware ray tracing attached")
+	# Avoid double shadows: ray traced shadows replace the sun's shadow map.
+	if _sun:
+		_sun.shadow_enabled = false
 
 # ---------------------------------------------------------------- tank glass
 func _build_tank() -> void:
@@ -229,6 +255,9 @@ func _place_model(path: String, at: Vector3, target_height: float, extra_rot := 
 	var px := clampf(at.x, -lim_x - ox, lim_x - ox)
 	var pz := clampf(at.z, -lim_z - oz, lim_z - oz)
 	inst.position = Vector3(px, -aabb.position.y * s, pz)
+	# Aquatic plants get a subtle water-driven sway (node-level animation).
+	if "pachira" in path:
+		inst.set_script(load("res://scripts/plant_sway.gd"))
 
 func _measure_world_aabb(n: Node, parent_xform: Transform3D, acc: Array) -> void:
 	var xform := parent_xform
@@ -281,8 +310,10 @@ func _build_water() -> void:
 		add_child(tint)
 
 # ---------------------------------------------------------------- bubbles
+# ---------------------------------------------------------------- bubbles
 func _build_bubbles() -> void:
 	if _iso_on("bubbles"):
+		# Main stream: buoyant rise from an air stone, buoyancy-driven.
 		var stream_air := CPUParticles3D.new()
 		stream_air.position = Vector3(-0.15, GLASS_T + 0.02, -0.12)
 		stream_air.amount = 48
@@ -302,20 +333,35 @@ func _build_bubbles() -> void:
 		bm.radial_segments = 8
 		bm.rings = 6
 		stream_air.mesh = bm
-		print('[diag] bubble scale_amount_min=' + str(stream_air.scale_amount_min))
 		stream_air.material_override = _bubble_material()
 		add_child(stream_air)
+		# Secondary micro-bubble stream near the rocks (finer, slower, denser).
+		var micro := CPUParticles3D.new()
+		micro.position = Vector3(0.28, GLASS_T + 0.03, -0.05)
+		micro.amount = 36
+		micro.lifetime = 3.0
+		micro.preprocess = 2.5
+		micro.emission_box_extents = Vector3(0.02, 0.004, 0.02)
+		micro.direction = Vector3(0, 1, 0)
+		micro.spread = 4.0
+		micro.gravity = Vector3(0, 0.18, 0)
+		micro.initial_velocity_min = 0.03
+		micro.initial_velocity_max = 0.08
+		micro.scale_amount_min = 0.35
+		micro.scale_amount_max = 0.7
+		var bm2 := SphereMesh.new()
+		bm2.radius = 0.0016
+		bm2.height = 0.0032
+		bm2.radial_segments = 6
+		bm2.rings = 5
+		micro.mesh = bm2
+		micro.material_override = _bubble_material()
+		add_child(micro)
+		print('[diag] bubble streams: main(48) + micro(36)')
 
-func _bubble_material() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(0.8, 0.9, 0.95, 0.35)
-	m.roughness = 0.05
-	m.metallic = 0.0
-	m.emission_enabled = true
-	m.emission = Color(0.4, 0.5, 0.55, 1.0)
-	m.emission_energy_multiplier = 0.4
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+func _bubble_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/bubble.gdshader")
 	return m
 
 # ---------------------------------------------------------------- rubber duck
@@ -476,6 +522,9 @@ func _take_screenshot(tag: String) -> void:
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
 	_t += delta
+	if _auto_shot:
+		_fps_frames += 1
+		_fps_time += delta
 	if _dive:
 		_dive_move(delta)
 	if _auto_shot:
@@ -495,6 +544,8 @@ func _process(delta: float) -> void:
 			_orbit_pivot.rotation = Vector3(-0.35, 0.6, 0)
 			_take_screenshot("orbit_02")
 		elif _shot_timer > 7.5:
+			if _fps_time > 0.0:
+				print('[perf] avg fps over %.1fs: %.1f' % [_fps_time, _fps_frames / _fps_time])
 			get_tree().quit(0)
 
 # ---------------------------------------------------------------- tech demo rig

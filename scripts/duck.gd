@@ -39,15 +39,35 @@ func _process(delta: float) -> void:
 		# slowly turn the nose (-Z) toward travel direction
 		var want := atan2(-desired.x, -desired.z)
 		_heading = lerp_angle(_heading, want, clampf(YAW_LERP * delta, 0.0, 1.0))
-	# gentle bob + roll/pitch, like it is floating
-	var bob := sin(_t * 1.4) * 0.0025
-	var roll := sin(_t * 0.9 + 1.3) * 0.05
-	var pitch := sin(_t * 1.1) * 0.04
+	# Buoyancy: the duck rides the SAME ripple field the water shader draws,
+	# so it bobs, pitches and rolls in response to actual surface movement.
+	var wave_h := _wave_height(Vector2(_pos.x, _pos.z), _t)
+	var grad := _wave_gradient(Vector2(_pos.x, _pos.z), _t)
+	var bob := wave_h
+	var roll := clampf(grad.y * 0.6, -0.12, 0.12)
+	var pitch := clampf(-grad.x * 0.6, -0.12, 0.12)
 	position = Vector3(_pos.x, water_y + bob, _pos.z)
 	# quack squash pulse decays
 	_squish = maxf(0.0, _squish - delta * 2.0)
 	scale = Vector3(1.0 + _squish * 0.6, 1.0 - _squish, 1.0 + _squish * 0.6)
 	rotation = Vector3(pitch, _heading, roll)
+
+# Mirrors wave_height() in shaders/water.gd so the duck floats ON the surface.
+static func _wave_height(p: Vector2, t: float) -> float:
+	var h := 0.0
+	h += sin(p.x * 21.0 + t * 1.9) * 0.35
+	h += sin(p.y * 33.0 - t * 2.4) * 0.25
+	h += sin((p.x + p.y) * 13.0 + t * 1.2) * 0.45
+	h += sin((p.x - p.y * 1.7) * 41.0 - t * 3.1) * 0.12
+	h += sin(p.x * 137.0 + p.y * 61.0 + t * 4.2) * 0.05
+	h += sin(p.x * 83.0 - p.y * 149.0 - t * 3.7) * 0.04
+	return h * 0.0035
+
+static func _wave_gradient(p: Vector2, t: float) -> Vector2:
+	var e := 0.004
+	var hx := _wave_height(p + Vector2(e, 0), t) - _wave_height(p - Vector2(e, 0), t)
+	var hy := _wave_height(p + Vector2(0, e), t) - _wave_height(p - Vector2(0, e), t)
+	return Vector2(hx, hy) / (2.0 * e)
 
 func _build_body() -> void:
 	var yellow := _mat(Color(1.0, 0.82, 0.10), 0.25)
@@ -84,6 +104,10 @@ func _mat(col: Color, rough: float) -> StandardMaterial3D:
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = 0.0
+	# Molded PVC bath-toy look: dielectric sheen without cartoon gloss.
+	m.clearcoat_enabled = true
+	m.clearcoat = 0.35
+	m.clearcoat_roughness = 0.22
 	return m
 
 func _add_sphere(mat: StandardMaterial3D, r: float, scl: Vector3, at: Vector3) -> void:
