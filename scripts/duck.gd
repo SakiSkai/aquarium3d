@@ -14,7 +14,7 @@ var bounds_x := 0.5
 var bounds_z := 0.18
 
 # --- body calibration -----------------------------------------------------
-const TARGET_WIDTH := 0.12       # desired hull width in metres (was ~0.05)
+const TARGET_WIDTH := 0.15       # desired hull width in metres (was ~0.05)
 # --- motion constants (subtle, aquarium-realistic) ---------------------------
 const WATERLINE_FRAC := 0.30     # fraction of model height kept ABOVE water
                                  # (model includes its own float ring; ring
@@ -199,7 +199,7 @@ func _build_clicker() -> void:
 	var area := Area3D.new()
 	var col := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
-	shape.radius = 0.09
+	shape.radius = 0.11
 	col.shape = shape
 	area.add_child(col)
 	area.input_event.connect(_on_duck_clicked)
