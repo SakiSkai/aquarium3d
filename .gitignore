@@ -1,0 +1,9 @@
+# Oversized binaries - kept locally, never pushed (GitHub 100 MB file limit)
+build/Aquarium3D.exe
+tools/godot/Godot.exe
+
+# Godot editor cache churn
+.godot/editor/
+
+# Agent planning notes (local only)
+.pi/plan/
