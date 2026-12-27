@@ -67,7 +67,7 @@ float ggx(vec3 n, vec3 v, vec3 l, float rough) {
 }
 
 void fragment() {
-	float t = TIME * wave_speed;
+	float t = wake_t * wave_speed; // shared clock with duck.gd (main._t), not engine TIME
 	vec2 p = (UV - 0.5) * plane_size;
 	vec2 g = wave_gradient(p, t);
 	vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
