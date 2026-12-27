@@ -90,7 +90,7 @@ func _build_environment() -> void:
 	_env.volumetric_fog_ambient_inject = 0.35
 	_env.fog_enabled = false
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.9
+	_env.glow_intensity = 0.45
 	_env.ssr_enabled = true
 	_env.volumetric_fog_temporal_reprojection_enabled = true
 
