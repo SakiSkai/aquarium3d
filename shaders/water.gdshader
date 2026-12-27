@@ -16,6 +16,26 @@ uniform vec3 absorption_sigma = vec3(0.55, 0.16, 0.10); // per-meter extinction 
 uniform float spec_strength = 1.0;
 uniform float rough_spec = 0.08;
 
+// Analytic wake ripples injected by duck drift/quack and bubble pops.
+// Packed from scripts/wake.gd as (x, z, t0, amp) per ripple; keep constants
+// in sync with wake.gd. wake_t is the shared GDScript timebase (main.gd _t).
+uniform float ripples[96];
+uniform float wake_t = 0.0;
+
+float wake_height(vec2 p) {
+	float h = 0.0;
+	for (int i = 0; i < 24; i++) {
+		float amp = ripples[i * 4 + 3];
+		float age = wake_t - ripples[i * 4 + 2];
+		if (amp <= 0.0 || age <= 0.0 || age > 2.4) continue;
+		vec2 c = vec2(ripples[i * 4], ripples[i * 4 + 1]);
+		float d = distance(p, c);
+		float front = age * 0.25;
+		float ring = exp(-abs(d - front) * 40.0);
+		h += amp * ring * sin(d * 48.0 - age * 12.0) * exp(-age * 1.6) * exp(-d * 6.0);
+	}
+	return h;
+}
 float wave_height(vec2 p, float t) {
 	float h = 0.0;
 	h += sin(p.x * 21.0 + t * 1.9) * 0.35;
@@ -25,7 +45,7 @@ float wave_height(vec2 p, float t) {
 	// fine capillary ripple detail
 	h += sin(p.x * 137.0 + p.y * 61.0 + t * 4.2) * 0.05;
 	h += sin(p.x * 83.0 - p.y * 149.0 - t * 3.7) * 0.04;
-	return h * 0.0035 * wave_amp;
+	return (h + wake_height(p)) * 0.0035 * wave_amp;
 }
 
 vec2 wave_gradient(vec2 p, float t) {

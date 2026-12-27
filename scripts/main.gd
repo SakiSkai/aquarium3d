@@ -30,6 +30,10 @@ var _rt := false
 var _we: WorldEnvironment
 var _ui: CanvasLayer
 var _iso: Array = []
+const WakeScript := preload("res://scripts/wake.gd")
+var _ripples: Array = []      # shared by reference with duck.gd
+var _duck: Node3D
+var _bubble_wake_next := 0.5  # next bubble-pop ripple time (main._t timebase)
 
 func _ready() -> void:
 	randomize()
@@ -46,6 +50,7 @@ func _ready() -> void:
 	_build_tank()
 	_build_substrate_and_decor()
 	_build_water()
+	_build_motes()
 	_build_bubbles()
 	if _iso_on("duck"):
 		_build_duck()
@@ -113,7 +118,7 @@ func _build_environment() -> void:
 		_attach_ray_tracing(we)
 
 # Opt-in hardware ray tracing (Mode A): True_Ray_Tracing CompositorEffect in
-# hybrid mode — keeps Godot's own image (so custom shaders still render) and
+# hybrid mode â€” keeps Godot's own image (so custom shaders still render) and
 # adds ray-traced soft shadows + one-bounce GI on top.
 func _attach_ray_tracing(we: WorldEnvironment) -> void:
 	var rd := RenderingServer.get_rendering_device()
@@ -364,6 +369,61 @@ func _bubble_material() -> ShaderMaterial:
 	m.shader = load("res://shaders/bubble.gdshader")
 	return m
 
+# ---------------------------------------------------------------- suspended motes
+# Restrained cloud of tiny motes drifting inside the water volume. This build's
+# CPUParticles3D has no turbulence props, so drift = gentle gravity + damping.
+
+func _build_motes() -> void:
+	if not _iso_on("motes"):
+		return
+	var motes := CPUParticles3D.new()
+	motes.amount = 64
+	motes.lifetime = 18.0
+	motes.preprocess = 14.0
+	motes.emission_box_extents = Vector3(TANK_W * 0.5 - GLASS_T - 0.03, (WATER_Y - GLASS_T) * 0.5 - 0.03, TANK_D * 0.5 - GLASS_T - 0.03)
+	motes.position = Vector3(0, (WATER_Y + GLASS_T) * 0.5, 0)
+	motes.direction = Vector3(0, 1, 0)
+	motes.spread = 180.0
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	motes.gravity = Vector3(0.0004, 0.0006, 0.0002) # terminal drift ~1 mm/s
+	motes.damping_min = 0.5
+	motes.damping_max = 0.5
+	motes.initial_velocity_min = 0.0
+	motes.initial_velocity_max = 0.004
+	motes.scale_amount_min = 0.6
+	motes.scale_amount_max = 1.8
+	var bm := SphereMesh.new()
+	bm.radius = 0.0009
+	bm.height = 0.0018
+	bm.radial_segments = 6
+	bm.rings = 4
+	motes.mesh = bm
+	var mm := StandardMaterial3D.new()
+	mm.albedo_color = Color(0.82, 0.88, 0.85, 0.4)
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.roughness = 0.9
+	motes.material_override = mm
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(motes)
+	print('[diag] suspended motes: 64')
+
+# ---------------------------------------------------------------- wake ripples
+# Owns the shared ripple array: prunes dead ripples, injects bubble-pop
+# ripples, uploads the packed field to the water shader, feeds the duck clock.
+func _update_wake() -> void:
+	WakeScript.prune(_ripples, _t)
+	if _t >= _bubble_wake_next:
+		_bubble_wake_next = _t + randf_range(0.3, 1.1)
+		if randf() < 0.65:
+			WakeScript.add(_ripples, -0.15 + randf_range(-0.02, 0.02), -0.12 + randf_range(-0.02, 0.02), _t, randf_range(0.4, 0.9))
+		else:
+			WakeScript.add(_ripples, 0.28 + randf_range(-0.02, 0.02), -0.05 + randf_range(-0.02, 0.02), _t, randf_range(0.3, 0.6))
+	if _water_mat:
+		_water_mat.set_shader_parameter("ripples", WakeScript.pack(_ripples))
+		_water_mat.set_shader_parameter("wake_t", _t)
+	if _duck:
+		_duck.wake_t = _t
+
 # ---------------------------------------------------------------- rubber duck
 func _build_duck() -> void:
 	var duck := Node3D.new()
@@ -371,6 +431,8 @@ func _build_duck() -> void:
 	duck.water_y = WATER_Y
 	duck.bounds_x = TANK_W * 0.5 - 0.06
 	duck.bounds_z = TANK_D * 0.5 - 0.06
+	duck.set("ripples", _ripples)
+	_duck = duck
 	add_child(duck)
 	print("[diag] rubber duck afloat")
 
@@ -522,6 +584,7 @@ func _take_screenshot(tag: String) -> void:
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
 	_t += delta
+	_update_wake()
 	if _auto_shot:
 		_fps_frames += 1
 		_fps_time += delta

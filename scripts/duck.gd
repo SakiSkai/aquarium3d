@@ -16,6 +16,11 @@ var _pos := Vector3.ZERO
 var _target := Vector3.ZERO
 var _heading := 0.0
 var _squish := 0.0
+var _wake_timer := 0.0
+## Shared ripple array (set by main.gd before entering the tree) + shared clock.
+var ripples: Array = []
+var wake_t := 0.0
+const WakeScript := preload("res://scripts/wake.gd")
 
 func _ready() -> void:
 	_build_body()
@@ -39,10 +44,16 @@ func _process(delta: float) -> void:
 		# slowly turn the nose (-Z) toward travel direction
 		var want := atan2(-desired.x, -desired.z)
 		_heading = lerp_angle(_heading, want, clampf(YAW_LERP * delta, 0.0, 1.0))
+		# drifting hull disturbs the surface: inject a small wake ripple
+		_wake_timer += delta
+		if _wake_timer > 0.35:
+			_wake_timer = 0.0
+			WakeScript.add(ripples, _pos.x, _pos.z, wake_t, 1.2)
 	# Buoyancy: the duck rides the SAME ripple field the water shader draws,
 	# so it bobs, pitches and rolls in response to actual surface movement.
-	var wave_h := _wave_height(Vector2(_pos.x, _pos.z), _t)
-	var grad := _wave_gradient(Vector2(_pos.x, _pos.z), _t)
+	var wp := Vector2(_pos.x, _pos.z)
+	var wave_h := _wave_height(wp, _t) + WakeScript.height_at(wp, wake_t, ripples)
+	var grad := _wave_gradient(wp, _t) + WakeScript.gradient_at(wp, wake_t, ripples)
 	var bob := wave_h
 	var roll := clampf(grad.y * 0.6, -0.12, 0.12)
 	var pitch := clampf(-grad.x * 0.6, -0.12, 0.12)
@@ -98,19 +109,20 @@ func _on_duck_clicked(_cam: Node3D, event: InputEvent, _pos: Vector3, _nrm: Vect
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		Audio.quack()
 		_squish = 0.35
+		WakeScript.add(ripples, _pos.x, _pos.z, wake_t, 3.5)
 
-func _mat(col: Color, rough: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = rough
-	m.metallic = 0.0
-	# Molded PVC bath-toy look: dielectric sheen without cartoon gloss.
-	m.clearcoat_enabled = true
-	m.clearcoat = 0.35
-	m.clearcoat_roughness = 0.22
+func _mat(col: Color, rough: float) -> ShaderMaterial:
+	# Custom PVC skin: caustic projection + wet sheen (shaders/duck.gdshader).
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/duck.gdshader")
+	m.set_shader_parameter("albedo", col)
+	m.set_shader_parameter("roughness", rough)
+	# Eyes stay plain: no caustic speckle on near-black spheres.
+	if col.v > 0.9 and col.g < 0.1:
+		m.set_shader_parameter("caustic_strength", 0.0)
 	return m
 
-func _add_sphere(mat: StandardMaterial3D, r: float, scl: Vector3, at: Vector3) -> void:
+func _add_sphere(mat: Material, r: float, scl: Vector3, at: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = r
@@ -123,7 +135,7 @@ func _add_sphere(mat: StandardMaterial3D, r: float, scl: Vector3, at: Vector3) -
 	mi.position = at
 	add_child(mi)
 
-func _add_box(mat: StandardMaterial3D, size_v: Vector3, at: Vector3) -> void:
+func _add_box(mat: Material, size_v: Vector3, at: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size_v
