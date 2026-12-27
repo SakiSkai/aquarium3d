@@ -9,12 +9,7 @@ const WATER_Y := 0.54        # water surface height
 
 var _env: Environment
 var _sun: DirectionalLight3D
-var _orbit_pivot: Node3D
-var _dive_cam: Camera3D
-var _orbit_cam: Camera3D
-var _active_cam: Camera3D
-var _dive: bool = false
-var _mouse_captured := false
+var _cam: Camera3D
 var _auto_shot := false
 var _shot_timer := 0.0
 var _shot_stage := 0
@@ -31,9 +26,15 @@ var _we: WorldEnvironment
 var _ui: CanvasLayer
 var _iso: Array = []
 const WakeScript := preload("res://scripts/wake.gd")
+const FlyCameraScript := preload("res://scripts/fly_camera.gd")
 var _ripples: Array = []      # shared by reference with duck.gd
 var _duck: Node3D
 var _bubble_wake_next := 0.5  # next bubble-pop ripple time (main._t timebase)
+var _paused := false
+var _pause_overlay: CanvasLayer
+var _pause_test := false
+var _pt := 0.0
+var _pt_stage := 0
 
 func _ready() -> void:
 	randomize()
@@ -46,6 +47,11 @@ func _ready() -> void:
 	print("[diag] iso filter: ", _iso)
 	_auto_shot = "--auto-shot" in OS.get_cmdline_user_args() or "--auto-shot" in OS.get_cmdline_args()
 	_rt = "--rt" in OS.get_cmdline_user_args() or "--rt" in OS.get_cmdline_args()
+	_pause_test = "--pause-test" in OS.get_cmdline_user_args() or "--pause-test" in OS.get_cmdline_args()
+	# Always processable so ESC can toggle pause back OFF: pausable nodes get no
+	# input callbacks while the tree is paused, so without this ESC-to-resume
+	# would be dead while paused. Simulation updates are gated in _process.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_environment()
 	_build_tank()
 	_build_substrate_and_decor()
@@ -451,103 +457,107 @@ func _build_light_rig() -> void:
 	fill.light_energy = 0.4
 	add_child(fill)
 
-# ---------------------------------------------------------------- cameras
+# ---------------------------------------------------------------- camera
 func _build_cameras() -> void:
-	_orbit_pivot = Node3D.new()
-	_orbit_pivot.position = Vector3(0, 0.3, 0)
-	add_child(_orbit_pivot)
-
-	_orbit_cam = Camera3D.new()
-	_orbit_cam.position = Vector3(0, 0.42, 1.6)
-	_orbit_cam.rotation_degrees = Vector3(-8, 0, 0)
-	_orbit_cam.far = 150.0
-	_orbit_cam.current = true
-	_active_cam = _orbit_cam
-	_orbit_pivot.add_child(_orbit_cam)
-
-	_dive_cam = Camera3D.new()
-	_dive_cam.position = Vector3(0, WATER_Y - 0.15, 0)
-	_dive_cam.fov = 80
-	_dive_cam.far = 60.0
-	_dive_cam.rotation_degrees = Vector3(-16, 0, 0) # tilt down toward rocks/sand/fish
-	add_child(_dive_cam)
+	# Single unified free-fly camera (scripts/fly_camera.gd): wheel dolly-zoom,
+	# WASD adaptive fly, RMB/LMB look, MMB pan, double-click focus, R reset.
+	_cam = Camera3D.new()
+	_cam.set_script(FlyCameraScript)
+	_cam.far = 150.0
+	_cam.current = true
+	add_child(_cam)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
-		if k.keycode == KEY_C:
-			_toggle_camera()
+		if k.keycode == KEY_ESCAPE:
+			_toggle_pause()
+			return
+		if _paused:
+			return
 		elif k.keycode == KEY_F12:
 			_take_screenshot("f12")
-		elif k.keycode == KEY_ESCAPE and _dive:
-			_toggle_camera()
-	elif event is InputEventMouseMotion:
-		var mm := event as InputEventMouseMotion
-		if _dive and _mouse_captured:
-			_dive_look(mm.relative)
-		elif not _dive and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			_orbit_drag(mm.relative)
-	elif event is InputEventMouseButton and not _dive:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_orbit_zoom(mb.button_index == MOUSE_BUTTON_WHEEL_UP)
+		elif k.keycode == KEY_C:
+			_toggle_duck_cam()
+		elif k.keycode == KEY_F:
+			_toggle_fish_cam()
+		elif k.keycode == KEY_LEFT or k.keycode == KEY_RIGHT:
+			_cycle_fish(k.keycode == KEY_RIGHT)
 
-func _toggle_camera() -> void:
-	_dive = not _dive
-	if _dive:
-		_orbit_cam.current = false
-		_dive_cam.current = true
-		_active_cam = _dive_cam
-		_mouse_captured = true
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+## ESC pause: freeze the simulation, stop 3D GPU rendering and show the
+## VHS tape overlay (frozen frame + scanline logo). ESC again resumes.
+func _toggle_pause() -> void:
+	if not _paused:
+		_paused = true
+		print("[pause] paused=true")
+		var vp_tex := get_viewport().get_texture()
+		var img: Image = vp_tex.get_image() if vp_tex != null else null
+		if img != null:
+			var frozen := ImageTexture.create_from_image(img)
+			if _pause_overlay == null:
+				_pause_overlay = load("res://scripts/pause_overlay.gd").new()
+				add_child(_pause_overlay)
+			_pause_overlay.call("show_frame", frozen)
+		_cam.current = false # stop GPU work on the 3D scene while paused
+		get_tree().paused = true
 	else:
-		_dive_cam.current = false
-		_orbit_cam.current = true
-		_active_cam = _orbit_cam
-		_mouse_captured = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_paused = false
+		print("[pause] paused=false")
+		if _pause_overlay:
+			_pause_overlay.call("hide_frame")
+		_cam.current = true
+		get_tree().paused = false
 
-func _orbit_drag(rel: Vector2) -> void:
-	_orbit_pivot.rotation.y -= rel.x * 0.005
-	_orbit_pivot.rotation.x = clamp(_orbit_pivot.rotation.x - rel.y * 0.005, -1.2, 0.6)
+## Injects a real ESC press into the input pipeline so the pause self-test
+## exercises the same code path a physical keypress takes.
+func _inject_esc() -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ESCAPE
+	ev.pressed = true
+	Input.parse_input_event(ev)
 
-func _orbit_zoom(up: bool) -> void:
-	var cam := _orbit_cam
-	cam.position.z = clamp(cam.position.z + (0.15 if up else -0.15), 0.5, 5.0)
+## Duck-cam: lock the free-fly focus onto the rubber duck (C toggles).
+## Any WASD/Space/Shift input releases it again (handled inside fly_camera.gd).
+func _toggle_duck_cam() -> void:
+	if _duck == null:
+		return
+	if _cam.is_following():
+		_cam.clear_follow_target()
+	else:
+		_cam.set_follow_target(_duck)
 
-var _dive_yaw := 0.0
-var _dive_pitch := 0.0
-func _dive_look(rel: Vector2) -> void:
-	_dive_yaw -= rel.x * 0.0025
-	_dive_pitch = clamp(_dive_pitch - rel.y * 0.0025, -1.4, 1.4)
-	_dive_cam.rotation = Vector3(_dive_pitch, _dive_yaw, 0)
+## Fish-cam: lock the focus onto one fish (F toggles, starts on a random fish).
+## Same ruleset as duck-cam: WASD/Space/Shift releases, R resets.
+func _toggle_fish_cam() -> void:
+	if _fish.is_empty():
+		return
+	if _cam.is_following():
+		_cam.clear_follow_target()
+	else:
+		_cam.set_follow_target(_fish[randi() % _fish.size()], 0.06)
 
-func _dive_move(delta: float) -> void:
-	var speed := 0.35
-	var dir := Vector3.ZERO
-	if Input.is_key_pressed(KEY_W): dir -= _dive_cam.transform.basis.z
-	if Input.is_key_pressed(KEY_S): dir += _dive_cam.transform.basis.z
-	if Input.is_key_pressed(KEY_A): dir -= _dive_cam.transform.basis.x
-	if Input.is_key_pressed(KEY_D): dir += _dive_cam.transform.basis.x
-	if Input.is_key_pressed(KEY_SPACE): dir += Vector3(0, 1, 0)
-	if Input.is_key_pressed(KEY_SHIFT): dir -= Vector3(0, 1, 0)
-	if dir != Vector3.ZERO:
-		dir = dir.normalized()
-		_dive_cam.position += dir * speed * delta
-	# buoyant drift + clamp inside water volume
-	_dive_cam.position.y += sin(_t * 0.7) * 0.0004
-	var hx := TANK_W * 0.5 - GLASS_T - 0.03
-	var hz := TANK_D * 0.5 - GLASS_T - 0.03
-	_dive_cam.position.x = clamp(_dive_cam.position.x, -hx, hx)
-	_dive_cam.position.z = clamp(_dive_cam.position.z, -hz, hz)
-	_dive_cam.position.y = clamp(_dive_cam.position.y, GLASS_T + 0.05, WATER_Y - 0.02)
+## Arrow left/right: step to the previous/next fish while fish-cam is active
+## (activates it on a random fish otherwise).
+func _cycle_fish(forward: bool) -> void:
+	if _fish.is_empty():
+		return
+	var idx := _fish.find(_cam.get_follow_target())
+	if idx < 0:
+		idx = randi() % _fish.size()
+	else:
+		idx = (idx + (1 if forward else -1) + _fish.size()) % _fish.size()
+	_cam.set_follow_target(_fish[idx], 0.06)
 
 # ---------------------------------------------------------------- fish
+# Species params from kintzo/aquarium-fish-closeup (shared/species_parameters.json):
+# lengths are real-world mm; cruise/max in m/s; drag = linear decay per s;
+# depth_frac: 0 = surface, 1 = bed. Counts are ours, tuned for perf.
 const SPECIES := [
-	# name, count, size, back, side, belly, fin
-	{"name": "tetra", "count": 5, "size": 0.015, "back": Color(0.15, 0.35, 0.6), "side": Color(0.6, 0.65, 0.7), "belly": Color(0.9, 0.9, 0.85), "fin": Color(0.8, 0.3, 0.25), "speed": 0.16},
-	{"name": "cory", "count": 3, "size": 0.019, "back": Color(0.35, 0.28, 0.2), "side": Color(0.6, 0.5, 0.38), "belly": Color(0.85, 0.8, 0.7), "fin": Color(0.5, 0.4, 0.3), "speed": 0.10},
-	{"name": "gold", "count": 1, "size": 0.04, "back": Color(0.85, 0.45, 0.1), "side": Color(0.95, 0.6, 0.2), "belly": Color(0.98, 0.85, 0.6), "fin": Color(0.9, 0.5, 0.15), "speed": 0.08},
+	{"name": "cardinal_tetra", "count": 4, "glb": "res://assets/fish/cardinal_tetra.glb", "length_m": 0.043, "cruise": 0.09, "max_spd": 0.36, "drag": 2.4, "tail_hz": 4.5, "depth_frac": 0.47},
+	{"name": "panda_corydoras", "count": 2, "glb": "res://assets/fish/panda_corydoras.glb", "length_m": 0.0546, "cruise": 0.056, "max_spd": 0.3, "drag": 4.0, "tail_hz": 3.8, "depth_frac": 0.91},
+	{"name": "platy", "count": 2, "glb": "res://assets/fish/platy.glb", "length_m": 0.0591, "cruise": 0.076, "max_spd": 0.28, "drag": 2.8, "tail_hz": 3.1, "depth_frac": 0.48},
+	{"name": "guppy", "count": 1, "glb": "res://assets/fish/guppy.glb", "length_m": 0.0441, "cruise": 0.065, "max_spd": 0.24, "drag": 3.0, "tail_hz": 3.3, "depth_frac": 0.32},
+	{"name": "honey_gourami", "count": 1, "glb": "res://assets/fish/honey_gourami.glb", "length_m": 0.0549, "cruise": 0.042, "max_spd": 0.19, "drag": 3.6, "tail_hz": 1.8, "depth_frac": 0.28},
 ]
 
 func _spawn_fish() -> void:
@@ -555,7 +565,7 @@ func _spawn_fish() -> void:
 		for i in int(sp["count"]):
 			var f := Node3D.new()
 			f.set_script(load("res://scripts/fish.gd"))
-			var s := float(sp["size"])
+			var s := float(sp["length_m"])
 			f.position = Vector3(
 				randf_range(-TANK_W * 0.35, TANK_W * 0.35),
 				randf_range(GLASS_T + s * 2.0, WATER_Y - s * 2.0),
@@ -584,12 +594,25 @@ func _take_screenshot(tag: String) -> void:
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
 	_t += delta
+	if _paused and not _pause_test:
+		return
+	if _pause_test:
+		_pt += delta
+		if _pt > 1.0 and _pt_stage == 0:
+			_pt_stage = 1
+			_inject_esc()
+		elif _pt > 2.2 and _pt_stage == 1:
+			_pt_stage = 2
+			_take_screenshot("paused")
+		elif _pt > 3.0 and _pt_stage == 2:
+			_pt_stage = 3
+			_inject_esc()
+		elif _pt > 3.6 and _pt_stage == 3:
+			get_tree().quit(0)
 	_update_wake()
 	if _auto_shot:
 		_fps_frames += 1
 		_fps_time += delta
-	if _dive:
-		_dive_move(delta)
 	if _auto_shot:
 		_shot_timer += delta
 		if _shot_timer > 2.0 and _shot_stage == 0:
@@ -597,14 +620,11 @@ func _process(delta: float) -> void:
 			_take_screenshot("orbit_01")
 		elif _shot_timer > 4.0 and _shot_stage == 1:
 			_shot_stage = 2
-			_toggle_camera()
-			_dive_cam.position = Vector3(0.3, WATER_Y - 0.12, 0.0)
-			_dive_yaw = 2.4
+			_cam.set_pose(Vector3(0.3, WATER_Y - 0.12, 0.0), 137.5, -16.0, 0.05)
 			_take_screenshot("underwater_01")
 		elif _shot_timer > 6.0 and _shot_stage == 2:
 			_shot_stage = 3
-			_toggle_camera()
-			_orbit_pivot.rotation = Vector3(-0.35, 0.6, 0)
+			_cam.set_pose(Vector3(0, 0.3, 0), 34.4, -28.0, 1.6)
 			_take_screenshot("orbit_02")
 		elif _shot_timer > 7.5:
 			if _fps_time > 0.0:
@@ -644,8 +664,8 @@ func _iso_on(what: String) -> bool:
 
 # ---------------------------------------------------------------- diagnostics
 func _diag_report() -> void:
-	if _active_cam:
-		print('[diag] active cam world=', _active_cam.global_transform.origin, ' fov=', _active_cam.fov, ' near=', _active_cam.near, ' far=', _active_cam.far)
+	if _cam:
+		print('[diag] active cam world=', _cam.global_transform.origin, ' fov=', _cam.fov, ' near=', _cam.near, ' far=', _cam.far)
 	var counts := {}
 	for c in get_children():
 		var cls := c.get_class()

@@ -42,7 +42,7 @@ func _ready() -> void:
 	_add_switch(box, "5  Ambience sound", Audio.is_ambient_on(), _on_ambient)
 
 	var hint := Label.new()
-	hint.text = "C camera · F12 screenshot · 1-5 toggles"
+	hint.text = "Wheel zoom · RMB/LMB look · WASD fly · C duck-cam · F fish-cam · ←/→ fish · dbl-click focus · R reset · ESC pause · F12 shot · 1-5 toggles"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.55, 0.6, 0.65))
 	box.add_child(hint)
@@ -76,6 +76,8 @@ func _on_ambient(pressed: bool) -> void:
 
 # ---------------------------------------------------------------- hotkeys 1-5
 func _unhandled_input(event: InputEvent) -> void:
+	if get_tree().paused:
+		return # pause overlay owns input while paused
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		var idx := 0
