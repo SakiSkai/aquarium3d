@@ -6,20 +6,7 @@ a rubber-duck companion that rides the actual wave field, a natural day/moonligh
 aquarium LED rig, and a VHS-style pause screen. Everything you see is generated or
 animated at runtime — there are no pre-baked videos or post-processing blurs.
 
-<table>
-  <tr>
-    <td><img src="docs/img/day_orbit.png" alt="Day orbit" width="100%"></td>
-    <td><img src="docs/img/underwater.png" alt="Underwater view" width="100%"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/img/orbit_alt.png" alt="Alternate orbit angle" width="100%"></td>
-    <td><img src="docs/img/moonlight.png" alt="Moonlight night mode" width="100%"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/img/duck_view.png" alt="Duck cam" width="100%"></td>
-    <td><img src="docs/img/fish_view.png" alt="Fish cam" width="100%"></td>
-  </tr>
-</table>
+![Day orbit](docs/img/day_orbit.png)
 
 | | |
 |---|---|
