@@ -58,6 +58,7 @@ var _rt := false
 var _we: WorldEnvironment
 var _ui: CanvasLayer
 var _perf_overlay: CanvasLayer
+var _quitting := false
 var _iso: Array = []
 const WakeScript := preload("res://scripts/wake.gd")
 const FlyCameraScript := preload("res://scripts/fly_camera.gd")
@@ -744,11 +745,17 @@ func _take_screenshot(tag: String) -> void:
 	# Defer one frame so the rendered frame is complete
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	# res:// is read-only in exported builds -> fall back to user://
-	var dir := "res://screenshots"
-	if DirAccess.make_dir_recursive_absolute(dir) != OK:
+	# res:// is read-only in exported builds -> use user:// there directly
+	# (probing res:// in an export makes the engine log ERROR lines to stderr)
+	var dir := ""
+	if OS.has_feature("standalone"):
 		dir = "user://screenshots"
 		DirAccess.make_dir_recursive_absolute(dir)
+	else:
+		dir = "res://screenshots"
+		if DirAccess.make_dir_recursive_absolute(dir) != OK:
+			dir = "user://screenshots"
+			DirAccess.make_dir_recursive_absolute(dir)
 	var path := "%s/%s.png" % [dir, tag]
 	var err := img.save_png(path)
 	if err != OK:
@@ -758,6 +765,8 @@ func _take_screenshot(tag: String) -> void:
 
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
+	if _quitting:
+		return
 	_t += delta
 	if _paused and not _pause_test:
 		return
@@ -773,7 +782,7 @@ func _process(delta: float) -> void:
 			_pt_stage = 3
 			_inject_esc()
 		elif _pt > 3.6 and _pt_stage == 3:
-			get_tree().quit(0)
+			_quit_app()
 	if _shot_view != "":
 		_shot_timer += delta
 		if _shot_timer > 2.5 and _shot_stage == 0:
@@ -788,7 +797,7 @@ func _process(delta: float) -> void:
 			_sv_done = true
 			_take_screenshot("view_" + _shot_view)
 		elif _shot_timer > 4.5 and _shot_stage == 2:
-			get_tree().quit(0)
+			_quit_app()
 	_update_wake()
 	if _auto_shot:
 		_fps_frames += 1
@@ -815,7 +824,7 @@ func _process(delta: float) -> void:
 		elif _shot_timer > 9.0:
 			if _fps_time > 0.0:
 				print('[perf] avg fps over %.1fs: %.1f' % [_fps_time, _fps_frames / _fps_time])
-			get_tree().quit(0)
+			_quit_app()
 
 # ---------------------------------------------------------------- tech demo rig
 func _build_aquarium_lights() -> void:
@@ -887,3 +896,17 @@ func _union_aabb(n: Node, acc: Array) -> void:
 				var cur: AABB = acc[0]
 				acc[0] = wa if cur.size == Vector3.ZERO else cur.merge(wa)
 		_union_aabb(c, acc)
+
+# Graceful shutdown: release audio refs during live processing (not tree teardown)
+# so the audio driver stops playback before ObjectDB teardown — avoids the flaky
+# "2 ObjectDB instances were leaked at exit" warning.
+func _quit_app() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	var a := get_node_or_null("/root/Audio")
+	if a and a.has_method("shutdown"):
+		a.call("shutdown")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().quit(0)

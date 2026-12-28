@@ -45,10 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--mute` cmdline flag silences ambient audio for headless/debug harness runs.
 
 ### Fixed
-- Intermittent `2 ObjectDB instances were leaked at exit` warning: the Audio
-  autoload now stops and releases all stream references in `_exit_tree()`, so
-  procedural WAV streams are freed before engine teardown. Every harness mode
-  now runs with empty stderr.
+- Intermittent `2 ObjectDB instances were leaked at exit` warning: audio stream
+  references are now released during live processing (two frames before quit)
+  instead of tree teardown, so the audio driver stops playback before ObjectDB
+  teardown races the shutdown. Verified: 10/10 harness runs with empty stderr.
+- Standalone exports no longer log `Could not create directory:
+  'res://screenshots'` engine errors: exported builds write screenshots to
+  `user://screenshots` (the Windows preset now defines the `standalone` feature).
 
 ### Removed
 - `shaders/led.gdshader` (unreferenced dead code) and `scripts/rgb_lights.gd`.

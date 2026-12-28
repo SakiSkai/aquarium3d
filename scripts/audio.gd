@@ -17,19 +17,23 @@ func _ready() -> void:
 	_quack = _synth_quack()
 	_click = _synth_click()
 
-func _exit_tree() -> void:
-	# Release every audio reference during tree cleanup so stream/playback refcounts
-	# hit 0 before ObjectDB teardown — otherwise shutdown racing the audio server
-	# intermittently prints "2 ObjectDB instances were leaked at exit".
+func shutdown() -> void:
+	# Explicitly release every audio reference while the tree is still live, so the
+	# audio driver has time to stop playback BEFORE ObjectDB teardown — otherwise the
+	# shutdown race intermittently prints "2 ObjectDB instances were leaked at exit".
 	if _ambient_player:
 		_ambient_player.stop()
 		_ambient_player.stream = null
+	_ambient_player = null
 	_quack = null
 	_click = null
 	for c in get_children():
 		if c is AudioStreamPlayer:
 			(c as AudioStreamPlayer).stop()
 			(c as AudioStreamPlayer).stream = null
+
+func _exit_tree() -> void:
+	shutdown()
 
 # ---------------------------------------------------------------- public API
 func quack() -> void:
