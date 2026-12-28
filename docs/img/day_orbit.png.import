@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bseom78m51sqt"
-path="res://.godot/imported/default_view.png-22bce577156318d884466cf6ffc0b352.ctex"
+uid="uid://dqetpud1qo5pm"
+path="res://.godot/imported/day_orbit.png-d62c3f43062cb8ce1c5125a4369d15ee.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://docs/img/default_view.png"
-dest_files=["res://.godot/imported/default_view.png-22bce577156318d884466cf6ffc0b352.ctex"]
+source_file="res://docs/img/day_orbit.png"
+dest_files=["res://.godot/imported/day_orbit.png-d62c3f43062cb8ce1c5125a4369d15ee.ctex"]
 
 [params]
 
