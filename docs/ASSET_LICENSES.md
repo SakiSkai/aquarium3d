@@ -17,6 +17,7 @@ assets keep their original license terms.
 | Namaqualand Rocks 01 (glTF+bin+textures) | `assets/models/namaqualand_rocks_01/` | Poly Haven (photogrammetry scan) | CC0 | Tank decor rocks |
 | Pachira Aquatica 01 (glTF+bin+textures) | `assets/models/pachira_aquatica_01/` | Poly Haven (photogrammetry scan) | CC0 | Used as aquatic plant stand-in; sway via `scripts/plant_sway.gd` |
 | True Ray Tracing addon | `addons/True_Ray_Tracing/` | Community addon (MIT, © starstudio445-max; see `addons/True_Ray_Tracing/LICENSE.txt`) | MIT | Opt-in via `--rt`; degrades to raster path when hardware acceleration structures are unavailable |
+| Brushed aluminum / leakage / scratches / metal sheet brush textures (2K, normalized) | `assets/textures/fab/normalized/T_*_2k.png` | Quixel Megascans via Fab (fab.com) — scanned (MKX), resized 8K→2K and color-normalized for this project | Quixel EULA | Glass-grime detail maps for `shaders/glass.gdshader`; raw 8K source zips are git-ignored (exceed GitHub 100 MB file limit; EULA discourages redistributing raw Megascans assets) — re-download from Fab if ever needed |
 | Godot Engine 4.8 (dev machine only) | `tools/` (git-ignored) | godotengine.org | MIT | Engine binary; not part of this repository |
 
 ## Original project assets (CC BY 4.0)

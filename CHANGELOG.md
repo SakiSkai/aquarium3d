@@ -5,9 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-29
 
 ### Changed
+- **Unified camera cycle on one key**: `Tab` cycles free-cam → duck-cam → fish-cam →
+  free with seamless eased transitions; the old `C`/`F` bindings are gone.
+- **Tank-snug free-cam leash**: free-cam focus clamp and max distance tightened to
+  the 1.2 m tank (max orbit distance 2.0 m) so the tank can never leave the frame.
+- **All fish 25 % larger** at spawn (`FISH_SCALE := 1.25`), depth bands and
+  spawn-height clamps recompute automatically.
+- **Glass imperfections now visible from all sides**: panes render double-sided
+  (grime/scratches read from inside the water too), scratch amplitude up, new
+  dirt-mask channel using `T_leakage_brush_2k.png`.
+- **Compact UI strip**: the tech-demo panel is a narrow vertical strip with
+  single-glyph segmented buttons; the long hint text moved into a `?` tooltip.
+- **Glow toned down** (`glow_intensity` 0.25 → 0.10) for a natural lens glow
+  instead of haze.
+- **Duck floats higher** (`WATERLINE_FRAC` 0.30 → 0.15).
 - **Natural aquarium LED rig replaces the RGB strip**: the old hue-cycling
   `scripts/rgb_lights.gd` is replaced by `scripts/aquarium_lights.gd`, a
   blackbody/CCT-modeled day/moonlight fixture rig (main white ≈7000 K, warm-white
@@ -21,10 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cinema_lobby_4k.hdr` (4096×2048, ~26 MB), resampled headless in Blender.
 
 ### Added
+- **Performance overlay** (`P`): top-right chip with FPS (1 s window),
+  0.1 % low FPS (~60 s ring buffer) and per-process VRAM via a best-effort
+  `nvidia-smi` poll (hidden entirely when nvidia-smi is absent).
 - Per-channel glass dispersion (R 1.505 / G 1.510 / B 1.518) in
   `shaders/glass.gdshader` for subtle chromatic fringing at grazing angles.
 - `--auto-shot` now also captures a `moonlight_01.png` frame after crossfading
   the rig to night mode (day/moonlight visual regression check).
+- `--mute` cmdline flag silences ambient audio for headless/debug harness runs.
+
+### Fixed
+- Intermittent `2 ObjectDB instances were leaked at exit` warning: the Audio
+  autoload now stops and releases all stream references in `_exit_tree()`, so
+  procedural WAV streams are freed before engine teardown. Every harness mode
+  now runs with empty stderr.
 
 ### Removed
 - `shaders/led.gdshader` (unreferenced dead code) and `scripts/rgb_lights.gd`.

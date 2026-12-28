@@ -62,10 +62,10 @@ aberration post effects — the look comes from the shaders and lighting, not po
 | Key | Action |
 |---|---|
 | `ESC` | Pause / resume (VHS freeze-frame) |
-| `C` | Toggle duck-cam (follow the duck) |
-| `F` | Toggle fish-cam |
-| `←` / `→` | Cycle the focused fish |
-| `1`–`5` | Tech-demo panel toggles |
+| `Tab` | Cycle camera: free → duck-cam → fish-cam → free |
+| `P` | Toggle the performance overlay (FPS, 0.1% low, VRAM) |
+| `←` / `→` | Cycle the focused fish (activates fish-cam) |
+| `1`–`4` | Tech-demo panel toggles (light mode, glow, fog, sound) |
 | `F12` | Screenshot |
 
 Fly camera (`scripts/fly_camera.gd`): `WASD` move, `Space`/`Shift` up/down,
@@ -75,7 +75,7 @@ Command-line flags: `--auto-shot` (screenshot smoke test: orbit day, underwater,
   orbit 2, then a moonlight-mode frame),
 `--rt` (ray-tracing extension, see Experimental), `--pause-test`,
   (`--auto-shot`, `--rt`, `--pause-test`, `--shot-view=<default|duck|fish>`,
-  `--iso=<species>`).
+  `--iso=<species>`, `--mute` (silences ambient audio; use for debug/harness runs)).
 
 ## Requirements
 
