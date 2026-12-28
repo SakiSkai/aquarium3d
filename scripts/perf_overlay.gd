@@ -1,0 +1,246 @@
+extends CanvasLayer
+## Toggleable performance overlay (P key). Hidden by default.
+## - FPS: frame counter refreshed every 0.5 s.
+## - 0.1% low FPS: worst-sample average over a 3600-frame delta ring (~60 s).
+## - VRAM: per-process usage via nvidia-smi, polled from ONE persistent
+##   background thread that is joined in _exit_tree() (clean shutdown, no
+##   stderr warnings, no leaked objects).
+
+const RING_SIZE := 3600
+const MIN_FRAMES := 600
+const VRAM_POLL_INTERVAL := 2.0
+const SMI_ARGS := ["--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits"]
+
+var _fps_label: Label
+var _low_label: Label
+var _vram_label: Label
+
+# fps counting
+var _frames := 0
+var _fps_accum := 0.0
+var _low_accum := 0.0
+
+# 0.1% low ring buffer (fixed-size Array ring)
+var _ring: Array = []
+var _ring_idx := 0
+var _ring_count := 0
+
+# vram state (shared with the poll thread)
+var _vram_mutex := Mutex.new()
+var _vram_mib := -1.0 # -1 = no valid reading yet
+var _vram_available := true # nvidia-smi still usable
+var _vram_stop := false # set on shutdown; the worker thread checks it
+var _vram_thread: Thread
+var _vram_thread_started := false
+
+func _ready() -> void:
+	layer = 11
+	visible = false
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.02, 0.03, 0.05, 0.45)
+	style.set_content_margin_all(6.0)
+	style.corner_radius_top_left = 6
+	style.corner_radius_top_right = 6
+	style.corner_radius_bottom_left = 6
+	style.corner_radius_bottom_right = 6
+	panel.add_theme_stylebox_override("panel", style)
+	# top-right corner with a 12 px margin, growing inward
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 0.0
+	panel.anchor_bottom = 0.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -12.0
+	panel.offset_right = -12.0
+	panel.offset_top = 12.0
+	panel.offset_bottom = 12.0
+	add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 2)
+	panel.add_child(box)
+
+	_fps_label = _make_label("FPS --")
+	_low_label = _make_label("0.1% LOW --")
+	_vram_label = _make_label("VRAM --")
+	box.add_child(_fps_label)
+	box.add_child(_low_label)
+	box.add_child(_vram_label)
+
+	_ring.resize(RING_SIZE)
+	for i in RING_SIZE:
+		_ring[i] = 0.0
+
+func _make_label(txt: String) -> Label:
+	var l := Label.new()
+	l.text = txt
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.add_theme_font_size_override("font_size", 11)
+	l.add_theme_color_override("font_color", Color(0.7, 0.85, 0.75))
+	return l
+
+# ---------------------------------------------------------------- public API
+func toggle() -> void:
+	if visible:
+		hide_overlay()
+	else:
+		show_overlay()
+
+func show_overlay() -> void:
+	visible = true
+	_start_vram_poll()
+
+func hide_overlay() -> void:
+	visible = false
+
+# ---------------------------------------------------------------- input (P)
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.keycode == KEY_P and k.pressed and not k.echo:
+			toggle()
+			get_viewport().set_input_as_handled()
+
+# ---------------------------------------------------------------- frame stats
+func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	# --- FPS: count frames, refresh every 0.5 s (counters reset even while
+	# hidden, so the first visible reading is a real 0.5 s window average)
+	_frames += 1
+	_fps_accum += delta
+	if _fps_accum >= 0.5:
+		var fps := roundi(float(_frames) / _fps_accum)
+		_frames = 0
+		_fps_accum = 0.0
+		if visible:
+			_fps_label.text = "FPS %d" % fps
+	# --- 0.1% low: fixed-size ring of the last 3600 frame deltas
+	_ring[_ring_idx] = delta
+	_ring_idx = (_ring_idx + 1) % RING_SIZE
+	_ring_count = mini(_ring_count + 1, RING_SIZE)
+	_low_accum += delta
+	if _low_accum >= 1.0:
+		_low_accum = 0.0
+		if visible:
+			_update_low_label()
+	if visible:
+		_update_vram_label()
+
+func _update_low_label() -> void:
+	if _ring_count < MIN_FRAMES:
+		_low_label.text = "0.1% LOW —"
+		return
+	var n := _ring_count
+	var worst_n := maxi(1, int(float(n) * 0.001))
+	# copy filled samples, sort, average the worst (largest deltas)
+	var samples: Array = []
+	if _ring_idx >= n:
+		samples = _ring.duplicate()
+	else:
+		samples = _ring.slice(_ring_idx) # oldest part
+		samples.append_array(_ring.slice(0, _ring_idx))
+	samples.sort() # ascending
+	var sum := 0.0
+	for i in range(n - worst_n, n):
+		sum += float(samples[i])
+	var avg_delta := sum / float(worst_n)
+	if avg_delta > 0.0:
+		_low_label.text = "0.1% LOW %d" % roundi(1.0 / avg_delta)
+	else:
+		_low_label.text = "0.1% LOW —"
+
+func _update_vram_label() -> void:
+	if not _vram_available:
+		_vram_label.visible = false
+		return
+	_vram_mutex.lock()
+	var mib := _vram_mib
+	_vram_mutex.unlock()
+	if mib < 0.0:
+		_vram_label.text = "VRAM --"
+	elif mib > 2048.0:
+		_vram_label.text = "VRAM %.1f GiB" % (mib / 1024.0)
+	else:
+		_vram_label.text = "VRAM %d MiB" % roundi(mib)
+
+# ---------------------------------------------------------------- vram polling (persistent thread)
+## One worker thread polls nvidia-smi every 2 s while the overlay has been
+## shown at least once. It checks _vram_stop between short sleeps and is
+## joined in _exit_tree(), so shutdown is clean and nothing leaks.
+func _exit_tree() -> void:
+	_vram_stop = true
+	if _vram_thread_started:
+		_vram_thread.wait_to_finish()
+		_vram_thread_started = false
+
+func _start_vram_poll() -> void:
+	if _vram_thread_started or not _vram_available:
+		return
+	_vram_thread_started = true
+	_vram_thread = Thread.new()
+	var err := _vram_thread.start(_vram_poll_loop)
+	if err != OK:
+		_vram_thread_started = false
+		_mark_vram_unavailable()
+
+func _vram_poll_loop() -> void:
+	# runs on a background thread; never touch scene nodes here
+	while not _vram_stop:
+		_poll_smi_once()
+		if not _vram_available or _vram_stop:
+			break
+		# sleep in short chunks so shutdown stays responsive
+		var slept := 0.0
+		while slept < VRAM_POLL_INTERVAL and not _vram_stop:
+			OS.delay_msec(50)
+			slept += 0.05
+
+func _poll_smi_once() -> void:
+	var out: Array = []
+	var err := OS.execute("nvidia-smi", SMI_ARGS, out, true)
+	var mib := -1.0
+	if err == OK:
+		mib = _parse_smi(out)
+	_vram_mutex.lock()
+	if mib >= 0.0:
+		_vram_mib = mib
+	else:
+		# missing / failed command: mark unavailable permanently
+		_vram_available = false
+	_vram_mutex.unlock()
+
+func _parse_smi(out: Array) -> float:
+	# rows: "pid, process_name, used_memory(MiB)"; output may be one blob or per-line
+	var named := -1.0
+	var rows := 0
+	var first := -1.0
+	for chunk in out:
+		for line in String(chunk).split("\n"):
+			var parts := line.strip_edges().split(",", false)
+			if parts.size() < 3:
+				continue
+			var pname := parts[1].strip_edges().to_lower()
+			var mib := float(String(parts[2]).strip_edges())
+			if mib <= 0.0:
+				continue
+			rows += 1
+			if first < 0.0:
+				first = mib
+			if "aquarium" in pname:
+				named = mib
+	if named >= 0.0:
+		return named
+	if rows == 1:
+		return first
+	return -1.0
+
+func _mark_vram_unavailable() -> void:
+	_vram_mutex.lock()
+	_vram_available = false
+	_vram_mutex.unlock()
