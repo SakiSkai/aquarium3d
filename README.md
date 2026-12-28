@@ -2,9 +2,9 @@
 
 An underwater aquarium diorama rendered in real time with **Godot 4.8** (Forward+ / Vulkan):
 refractive glass, physically-based water, a skinned & animated fish school, bubbles,
-a rubber-duck companion that rides the actual wave field, an RGB LED strip, and a
-VHS-style pause screen. Everything you see is generated or animated at runtime —
-there are no pre-baked videos or post-processing blurs.
+a rubber-duck companion that rides the actual wave field, a natural day/moonlight
+aquarium LED rig, and a VHS-style pause screen. Everything you see is generated or
+animated at runtime — there are no pre-baked videos or post-processing blurs.
 
 ![Default view](docs/img/default_view.png)
 ![Duck view](docs/img/duck_view.png)
@@ -25,14 +25,20 @@ there are no pre-baked videos or post-processing blurs.
   pectoral flap, and schooling AI (wander, wall avoidance, separation/alignment/cohesion,
   banking). Per-species swim parameters live in `assets/fish/species_parameters.json`.
 - **Physical water** — analytic ripple normals, Schlick fresnel with water IOR 1.333,
-  Beer-Lambert per-channel absorption, GGX specular; the duck and bubbles inject real
+  Beer-Lambert per-channel absorption, GGX specular, Snell's-law lamp refraction at the
+  water surface coupled to the LED rig; the duck and bubbles inject real
   wake ripples into the same field the shader samples.
 - **Rubber duck** — spring-damper buoyancy riding the analytic wave field, click to quack
   (which spawns a ripple), duck-cam follow mode.
 - **Bubbles, suspended motes, caustics** — procedural particle-ish systems with duck/bubble
   wake interaction.
-- **RGB LED strip** — phase-offset animated bars driving both emissive geometry and scene light.
-- **Glass tank** — refractive glass shader with IOR 1.51.
+- **Natural aquarium LED rig** — day/moonlight fixture modelled from real aquarium LED
+  specs (main white ≈7000 K, warm-white accents, deep-blue moonlight night channel);
+  no RGB hue cycling. The rig is the scene's main light source: water surface tint,
+  sand caustics, volumetric fog and the GLB emissive chip materials all track it.
+  Research notes in [docs/aquarium-lighting-research.md](docs/aquarium-lighting-research.md).
+- **Glass tank** — refractive glass shader, IOR 1.51 with per-channel dispersion
+  (R 1.505 / G 1.510 / B 1.518) for subtle chromatic fringing at grazing angles.
 - **VHS pause screen** — ESC freezes the last frame and runs it through scanline/grain/
   tracking-tear shaders (scanlines, tape grain, head-switching noise).
 - **Fully procedural audio** — underwater ambience, duck quack and UI clicks are synthesized
@@ -65,7 +71,8 @@ aberration post effects — the look comes from the shaders and lighting, not po
 Fly camera (`scripts/fly_camera.gd`): `WASD` move, `Space`/`Shift` up/down,
 `R` reset; any movement input releases a locked follow-cam.
 
-Command-line flags: `--auto-shot` (headless-style screenshot smoke test),
+Command-line flags: `--auto-shot` (screenshot smoke test: orbit day, underwater,
+  orbit 2, then a moonlight-mode frame),
 `--rt` (ray-tracing extension, see Experimental), `--pause-test`,
   (`--auto-shot`, `--rt`, `--pause-test`, `--shot-view=<default|duck|fish>`,
   `--iso=<species>`).
@@ -101,7 +108,7 @@ godot --headless --path . --export-release "Windows Desktop" build/Aquarium3D.ex
 project.godot            engine config (Godot 4.8, Forward+)
 scenes/main.tscn         main scene
 scripts/                 all game logic (GDScript)
-shaders/                 water, glass, sand, bubbles, duck, LED, VHS, dome
+shaders/                 water, glass, sand, bubbles, duck, VHS, dome
 assets/fish/             fish GLB models + textures + species parameters
 assets/models/           decor (rocks, plant) glTF
 assets/hdris/            environment HDRI (Poly Haven, CC0)

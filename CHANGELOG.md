@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Natural aquarium LED rig replaces the RGB strip**: the old hue-cycling
+  `scripts/rgb_lights.gd` is replaced by `scripts/aquarium_lights.gd`, a
+  blackbody/CCT-modeled day/moonlight fixture rig (main white ≈7000 K, warm-white
+  accents, deep-blue moonlight night channel). The UI now has a single unified
+  day/moonlight cycle button (hotkeys 1/2). See
+  [docs/aquarium-lighting-research.md](docs/aquarium-lighting-research.md).
+- **Main-light-source coupling**: the water surface tint + Snell-refracted lamp
+  path, sand caustic color/strength, volumetric fog emission and the GLB emissive
+  LED chip materials all track the rig's current spectrum and level each frame.
+- **HDRI downscaled in place**: `cinema_lobby_8k.hdr` (102 MB) replaced by
+  `cinema_lobby_4k.hdr` (4096×2048, ~26 MB), resampled headless in Blender.
+
+### Added
+- Per-channel glass dispersion (R 1.505 / G 1.510 / B 1.518) in
+  `shaders/glass.gdshader` for subtle chromatic fringing at grazing angles.
+- `--auto-shot` now also captures a `moonlight_01.png` frame after crossfading
+  the rig to night mode (day/moonlight visual regression check).
+
+### Removed
+- `shaders/led.gdshader` (unreferenced dead code) and `scripts/rgb_lights.gd`.
 ## [1.0.0] - 2026
 
 First public release.

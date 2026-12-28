@@ -16,6 +16,23 @@ uniform vec3 absorption_sigma = vec3(0.55, 0.16, 0.10); // per-meter extinction 
 uniform float spec_strength = 1.0;
 uniform float rough_spec = 0.08;
 
+// LED rig coupling, pushed every frame by scripts/aquarium_lights.gd:
+// lamp_color/energy drive the surface reflection tint and the Snell-refracted
+// lamp path; lamp_pos is the world-space centroid of the rig's channels.
+uniform vec3 lamp_color = vec3(1.0);
+uniform float lamp_energy = 0.0;
+uniform vec3 lamp_pos = vec3(0.0);
+
+varying vec3 wpos;
+void vertex() {
+	wpos = (inverse(MODELVIEW_MATRIX) * vec4(VERTEX, 1.0)).xyz;
+}
+
+// Leakage/staining brush overlay (preview-only in Blender, applied here).
+// leak_fac blends the stain mask into the surface colour; 0 disables.
+uniform sampler2D leak_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform float leak_fac = 0.0;
+
 // Analytic wake ripples injected by duck drift/quack and bubble pops.
 // Packed from scripts/wake.gd as (x, z, t0, amp) per ripple; keep constants
 // in sync with wake.gd. wake_t is the shared GDScript timebase (main.gd _t).
@@ -82,13 +99,37 @@ void fragment() {
 	float path = mean_depth / max(cos_t, 0.15);
 	vec3 transmit = exp(-absorption_sigma * path);
 
-	vec3 col = mix(deep_color * transmit * 2.2, sky_tint, fresnel);
+	// Surface reflection tint follows the rig: fresnel-weighted lamp glint +
+	// sky tint pulled toward the lamp spectrum as the rig brightens.
+	vec3 refl = mix(sky_tint, lamp_color * (0.35 + 0.65 * lamp_energy), clamp(lamp_energy, 0.0, 1.0) * 0.45);
+	vec3 col = mix(deep_color * transmit * 2.2, refl, fresnel);
 
-	// GGX sun glint (direction matches main.gd sun: -55,-30 deg).
+	// --- LED rig coupling: Snell's law at the air -> water interface.
+	// The incident lamp ray (-l_dir) refracts toward vertical with
+	// eta = n1/n2 = 1.0/water_ior; the refracted direction sets the
+	// per-channel path length through the water column, and Beer-Lambert
+	// extinction uses the lamp's own spectrum (red dies first), so the lamp
+	// glow transmitted through the surface is spectrally correct.
+	vec3 to_lamp = lamp_pos - wpos;
+	float lamp_dist = max(length(to_lamp), 0.05);
+	vec3 l_dir = to_lamp / lamp_dist;                                  // surface -> lamp
+	vec3 refr = refract(-l_dir, n, 1.0 / water_ior);                 // lamp ray entering water (ripple-consistent normal)
+	float lamp_path = mean_depth / max(abs(refr.y), 0.25);
+	vec3 lamp_under = exp(-absorption_sigma * lamp_path) * lamp_color * lamp_energy;
+	col += lamp_under * 0.35;
+
+	// GGX glint of the rig channels on the surface (sun glint kept too).
 	vec3 light_dir = normalize(vec3(0.4, 0.8, 0.3));
 	float spec = ggx(n, v, light_dir, rough_spec) * 0.01;
 	col += vec3(1.0, 0.98, 0.9) * spec * spec_strength;
+	float lspec = ggx(n, v, l_dir, rough_spec) * 0.01;
+	col += lamp_color * lspec * spec_strength * clamp(lamp_energy * 2.0, 0.0, 1.0);
 
-	ALBEDO = col;
+	vec3 col2 = col;
+	if (leak_fac > 0.001) {
+		vec3 stain = texture(leak_tex, UV).rgb;
+		col2 *= mix(vec3(1.0), stain, leak_fac);
+	}
+	ALBEDO = col2;
 	ALPHA = clamp(alpha_base + fresnel * 0.6 + spec * 0.3, 0.0, 1.0);
 }

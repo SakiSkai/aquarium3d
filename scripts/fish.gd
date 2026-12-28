@@ -12,10 +12,12 @@ extends Node3D
 const LOOP_CLIPS := ["Hover", "Slow", "Cruise", "Fast", "Ascend", "Descend", "Stabilize", "Breathe", "Mouth"]
 const ONE_SHOT_CLIPS := ["Burst", "Brake", "TurnLeft", "TurnRight", "TightTurn"]
 
-const TANK_W := 1.2
-const TANK_D := 0.5
-const GLASS_T := 0.012
-const WATER_Y := 0.54
+## Tank dims are pushed in by main.gd at spawn (set()) so fish bounds follow
+## the active proto; the defaults here are Proto A dims as a safe fallback.
+var TANK_W := 1.2
+var TANK_D := 0.45
+var GLASS_T := 0.008
+var WATER_Y := 0.455
 
 var species: Dictionary = {}
 

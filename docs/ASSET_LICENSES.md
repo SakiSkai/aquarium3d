@@ -10,6 +10,7 @@ assets keep their original license terms.
 | Asset | Path | Source | License | Notes |
 |---|---|---|---|---|
 | Ansteys Beach Evening HDRI (2K) | `assets/hdris/ansteys_beach_evening_2k.hdr` | Poly Haven (polyhaven.com) | CC0 | Environment lighting + dome background |
+| Cinema Lobby HDRI (4K) | `assets/hdris/cinema_lobby_4k.hdr` | Poly Haven (polyhaven.com), downscaled 8K→4096×2048 in Blender | CC0 | Environment dome background (`shaders/dome.gdshader`) |
 | Sand 01 texture set (diff/rough/normal, 2K) | `assets/textures/sand_01_*_2k.jpg` | Poly Haven | CC0 | Substrate bed; caustics added procedurally in `shaders/sand.gdshader` |
 | Pebbles texture set (diff/normal, 2K) | `assets/textures/pebbles_*_2k.jpg` | Poly Haven | CC0 | Substrate variation |
 | Namaqualand Boulder 02 (glTF+bin+textures) | `assets/models/namaqualand_boulder_02/` | Poly Haven (photogrammetry scan) | CC0 | Tank decor rock |
@@ -24,7 +25,7 @@ assets keep their original license terms.
 |---|---|---|---|
 | Fish models + textures (cardinal tetra, panda corydoras, platy, guppy, honey gourami) | `assets/fish/` | Generated for this project (AI-assisted), then rigged/animated in-project | Skinned 9-bone rigs, per-species parameters in `species_parameters.json` |
 | Duck / lagoon diorama | `Duck3D_AstraLight/` (`Lagoon.glb`, `AquariumDuck.tscn`, `Studio.tscn`) | Generated for this project (AI-assisted) | Duck body with spring-damper buoyancy in `scripts/duck.gd` |
-| All shaders | `shaders/*.gdshader` | Hand-written for this project | Water, glass, sand, bubbles, duck, LED, dome, VHS |
+| All shaders | `shaders/*.gdshader` | Hand-written for this project | Water, glass, sand, bubbles, duck, dome, VHS |
 | All scripts / audio | `scripts/`, `scenes/` | Hand-written for this project | Audio is fully procedural (synthesized WAVs at startup) |
 
 ## Policy

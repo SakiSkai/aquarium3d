@@ -8,10 +8,8 @@ extends Camera3D
 ##   - Space/Shift: rise / descend
 ##   - Ctrl / Alt : 4x boost / 0.1x precision while held
 ##   - RMB hold   : temporary mouse-look (no capture needed)
-##   - LMB click  : toggle pointer capture for continuous mouse-look
-##   - Esc         : release pointer capture (frees mouse for UI)
-##   - MMB drag   : pan F in the camera plane (track dolly)
 ##   - double-click: raycast-focus F onto the point under the cursor
+##   - MMB drag   : pan F in the camera plane (track dolly)
 ##   - R          : reset to default framing
 ##
 ## All motion is frame-rate independent: alpha = 1 - exp(-k * dt).
@@ -34,7 +32,6 @@ var _dist := 1.6
 var _dist_t := 1.6                 # zoom target (wheel writes this, _process eases)
 var _vel := Vector3.ZERO           # WASD inertia
 var _follow: Node3D                # duck-cam lock: focus tracks this node
-var _captured := false
 
 func _ready() -> void:
 	far = FAR_PLANE
@@ -76,14 +73,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return # frozen by the pause overlay; ESC is owned by main.gd while paused
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
-		if k.keycode == KEY_ESCAPE and _captured:
-			_release_capture()
-		elif k.keycode == KEY_R:
+		if k.keycode == KEY_R:
 			_follow = null
 			set_pose(DEFAULT_POSE[0], DEFAULT_POSE[1], DEFAULT_POSE[2], DEFAULT_POSE[3])
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if _captured or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 			_look(mm.relative)
 		elif Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
 			_pan(mm.relative)
@@ -93,11 +88,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				_zoom(mb.button_index == MOUSE_BUTTON_WHEEL_UP)
 			MOUSE_BUTTON_LEFT:
-				if mb.pressed:
-					if mb.double_click:
-						_focus_pick()
-					else:
-						_toggle_capture()
+				if mb.pressed and mb.double_click:
+					_focus_pick()
 			MOUSE_BUTTON_RIGHT:
 				# RMB hold = temporary look; nothing to track beyond is_mouse_button_pressed
 				pass
@@ -117,15 +109,6 @@ func _pan(rel: Vector2) -> void:
 	var up := global_transform.basis.y
 	_want += (-right * rel.x + up * rel.y) * scale
 	_want = _want.clamp(Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
-
-func _toggle_capture() -> void:
-	_captured = not _captured
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _captured else Input.MOUSE_MODE_VISIBLE
-
-func _release_capture() -> void:
-	if _captured:
-		_captured = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _focus_pick() -> void:
 	# Maya-style frame/focus: raycast through the cursor, move focus to the hit.

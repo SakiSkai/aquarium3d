@@ -13,3 +13,10 @@ out.txt
 
 # Agent planning notes (local only)
 .pi/plan/
+# Blender backup files
+*.blend1
+
+
+# Raw Quixel/Fab source zips (exceed GitHub 100MB limit; Quixel EULA restricts redistribution)
+assets/textures/fab/*.zip
+assets/textures/fab/*.exr

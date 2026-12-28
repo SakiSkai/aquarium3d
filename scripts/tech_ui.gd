@@ -3,12 +3,13 @@ extends CanvasLayer
 ## main.gd calls setup() before add_child(); the panel is built in _ready().
 
 var _env: Environment
-var _rgb: Node
+var _lights: Node
+var _mode_btn: Button
 var _checks: Dictionary = {}
 
-func setup(env: Environment, rgb: Node) -> void:
+func setup(env: Environment, lights: Node) -> void:
 	_env = env
-	_rgb = rgb
+	_lights = lights
 
 func _ready() -> void:
 	layer = 10
@@ -34,15 +35,30 @@ func _ready() -> void:
 	title.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
 	box.add_child(title)
 
-	if _rgb != null:
-		_add_switch(box, "1  RGB LED strip", _rgb.is_rgb_enabled(), _on_rgb)
-		_add_switch(box, "2  Auto color cycle", _rgb.is_cycling(), _on_cycle)
+	if _lights != null:
+		# Unified day/moonlight mode cycle button (replaces the old
+		# separate on/off + moonlight checkboxes).
+		_mode_btn = Button.new()
+		var bstyle := StyleBoxFlat.new()
+		bstyle.bg_color = Color(0.07, 0.11, 0.17, 0.95)
+		bstyle.set_content_margin_all(6.0)
+		bstyle.corner_radius_top_left = 4
+		bstyle.corner_radius_top_right = 4
+		bstyle.corner_radius_bottom_left = 4
+		bstyle.corner_radius_bottom_right = 4
+		_mode_btn.add_theme_stylebox_override("normal", bstyle)
+		_mode_btn.add_theme_font_size_override("font_size", 13)
+		_mode_btn.text = _mode_text()
+		_mode_btn.pressed.connect(_on_mode)
+		box.add_child(_mode_btn)
+		_checks["1"] = _mode_btn
+		_checks["2"] = _mode_btn
 	_add_switch(box, "3  Glow / bloom", _env.glow_enabled, _on_glow)
 	_add_switch(box, "4  God-ray fog", _env.volumetric_fog_enabled, _on_fog)
 	_add_switch(box, "5  Ambience sound", Audio.is_ambient_on(), _on_ambient)
 
 	var hint := Label.new()
-	hint.text = "Wheel zoom · RMB/LMB look · WASD fly · C duck-cam · F fish-cam · ←/→ fish · dbl-click focus · R reset · ESC pause · F12 shot · 1-5 toggles"
+	hint.text = "Wheel zoom · RMB look · WASD fly · C duck-cam · F fish-cam · ←/→ fish · dbl-click focus · R reset · ESC pause · F12 shot · 1/2 day-moon cycle · 3-5 toggles"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.55, 0.6, 0.65))
 	box.add_child(hint)
@@ -59,11 +75,18 @@ func _add_switch(parent: Control, label: String, pressed: bool, cb: Callable) ->
 	_checks[label.substr(0, 1)] = c
 
 # ---------------------------------------------------------------- toggle handlers
-func _on_rgb(pressed: bool) -> void:
-	_rgb.call("set_rgb_enabled", pressed)
+func _mode_text() -> String:
+	var moon := false
+	if _lights != null:
+		moon = _lights.is_moonlight()
+	return "1  Light mode: " + ("MOONLIGHT" if moon else "DAY")
 
-func _on_cycle(pressed: bool) -> void:
-	_rgb.call("set_cycle", pressed)
+func _on_mode() -> void:
+	if _lights == null:
+		return
+	_lights.call("set_moonlight", not _lights.is_moonlight())
+	if _mode_btn:
+		_mode_btn.text = _mode_text()
 
 func _on_glow(pressed: bool) -> void:
 	_env.glow_enabled = pressed
@@ -88,7 +111,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_4: idx = 4
 			KEY_5: idx = 5
 			_: return
-		var c: CheckBox = _checks.get(str(idx))
-		if c:
+		var c = _checks.get(str(idx))
+		if c is CheckBox:
 			c.button_pressed = not c.button_pressed
+			get_viewport().set_input_as_handled()
+		elif c is Button:
+			c.emit_signal("pressed")
 			get_viewport().set_input_as_handled()
