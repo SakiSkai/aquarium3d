@@ -17,10 +17,15 @@ extends Camera3D
 const LOOK_SENS := 0.0025          # rad per pixel of mouse motion
 const BASE_SPEED := 0.4375          # m/s of focus travel at 1 m focus distance (+25%)
 const MIN_DIST := 0.015            # macro zoom limit (m)
-const MAX_DIST := 25.0             # wide zoom limit (m)
+const MAX_DIST := 2.0              # tank-snug wide zoom limit (m): the 1.2 m tank always fills the frame
 const PITCH_LIMIT := deg_to_rad(89.9)
 const ZOOM_STEP := 0.85            # distance multiplier per wheel notch
-const BOUNDS := 20.0               # focus stays within +/- 20 m of origin
+## Tank-snug focus leash: keep the focus point near the tank so the free cam
+## can never get lost (the tank is 1.2 x 0.45 m; headroom is intentional).
+const BOUNDS_X := 0.8
+const BOUNDS_Y_MIN := -0.15
+const BOUNDS_Y_MAX := 0.9
+const BOUNDS_Z := 0.5
 const FAR_PLANE := 150.0
 const DEFAULT_POSE := [Vector3(0, 0.3, 0), 0.0, 0.0, 0.70]  # focus, yaw°, pitch°, dist — straight-on front, tank fills frame width
 
@@ -42,7 +47,7 @@ func _ready() -> void:
 # ---------------------------------------------------------------- public API
 ## Snap the rig instantly (automation / screenshots / reset).
 func set_pose(focus: Vector3, yaw_deg: float, pitch_deg: float, distance: float) -> void:
-	_want = focus.clamp(Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
+	_want = _clamp_focus(focus)
 	_focus = _want
 	_yaw = deg_to_rad(yaw_deg)
 	_pitch = clampf(deg_to_rad(pitch_deg), -PITCH_LIMIT, PITCH_LIMIT)
@@ -58,14 +63,21 @@ func get_focus() -> Vector3:
 ## and any WASD/Space/Shift input releases the lock (user takes manual control).
 func set_follow_target(target: Node3D, close_dist := 0.18) -> void:
 	_follow = target
-	if _dist_t > 0.5:
-		_dist_t = close_dist   # close-up framing for a small moving subject
+	_dist_t = close_dist   # canonical framing per mode (duck 0.18 / fish 0.06); wheel zoom still works afterwards
 func clear_follow_target() -> void:
 	_follow = null
 func is_following() -> bool:
 	return _follow != null
 func get_follow_target() -> Node3D:
 	return _follow
+
+## Shared focus clamp: every write path (WASD, pan, focus-pick, set_pose) goes
+## through here so the tank-snug leash cannot be bypassed.
+func _clamp_focus(p: Vector3) -> Vector3:
+	return Vector3(
+		clampf(p.x, -BOUNDS_X, BOUNDS_X),
+		clampf(p.y, BOUNDS_Y_MIN, BOUNDS_Y_MAX),
+		clampf(p.z, -BOUNDS_Z, BOUNDS_Z))
 
 # ---------------------------------------------------------------- input
 func _unhandled_input(event: InputEvent) -> void:
@@ -108,7 +120,7 @@ func _pan(rel: Vector2) -> void:
 	var right := global_transform.basis.x
 	var up := global_transform.basis.y
 	_want += (-right * rel.x + up * rel.y) * scale
-	_want = _want.clamp(Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
+	_want = _clamp_focus(_want)
 
 func _focus_pick() -> void:
 	# Maya-style frame/focus: raycast through the cursor, move focus to the hit.
@@ -122,11 +134,9 @@ func _focus_pick() -> void:
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 200.0, 0xFFFFFFFF)
 	var hit := space.intersect_ray(q)
 	if hit is Dictionary and hit.has("position"):
-		_want = (hit["position"] as Vector3).clamp(
-			Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
+		_want = _clamp_focus(hit["position"])
 	else:
-		_want = (origin + dir * MAX_DIST).clamp(
-			Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
+		_want = _clamp_focus(origin + dir * MAX_DIST)
 
 # ---------------------------------------------------------------- per-frame rig update
 func _process(delta: float) -> void:
@@ -158,7 +168,7 @@ func _process(delta: float) -> void:
 	# inertia: ease velocity toward the desired one (and decay to rest)
 	_vel = _vel.lerp(desired, 1.0 - exp(-10.0 * dt))
 	_want += _vel * dt
-	_want = _want.clamp(Vector3(-BOUNDS, -BOUNDS, -BOUNDS), Vector3(BOUNDS, BOUNDS, BOUNDS))
+	_want = _clamp_focus(_want)
 	# --- easing
 	_focus = _focus.lerp(_want, 1.0 - exp(-12.0 * dt))
 	_dist = lerpf(_dist, _dist_t, 1.0 - exp(-14.0 * dt))

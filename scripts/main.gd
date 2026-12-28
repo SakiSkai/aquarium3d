@@ -42,6 +42,7 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _cam: Camera3D
 var _auto_shot := false
+var _mute := false           # --mute: disable ambient audio (harness/debug runs)
 var _shot_timer := 0.0
 var _shot_stage := 0
 var _t := 0.0
@@ -56,6 +57,7 @@ var _lights: Node3D
 var _rt := false
 var _we: WorldEnvironment
 var _ui: CanvasLayer
+var _perf_overlay: CanvasLayer
 var _iso: Array = []
 const WakeScript := preload("res://scripts/wake.gd")
 const FlyCameraScript := preload("res://scripts/fly_camera.gd")
@@ -63,6 +65,7 @@ var _ripples: Array = []      # shared by reference with duck.gd
 var _duck: Node3D
 var _bubble_wake_next := 0.5  # next bubble-pop ripple time (main._t timebase)
 var _paused := false
+var _fish_idx := -1          # current fish index for the Tab camera cycle
 var _pause_overlay: CanvasLayer
 var _pause_test := false
 var _pt := 0.0
@@ -82,6 +85,7 @@ func _ready() -> void:
 	_auto_shot = "--auto-shot" in OS.get_cmdline_user_args() or "--auto-shot" in OS.get_cmdline_args()
 	_rt = "--rt" in OS.get_cmdline_user_args() or "--rt" in OS.get_cmdline_args()
 	_pause_test = "--pause-test" in OS.get_cmdline_user_args() or "--pause-test" in OS.get_cmdline_args()
+	_mute = "--mute" in OS.get_cmdline_user_args() or "--mute" in OS.get_cmdline_args()
 	var _all_args := OS.get_cmdline_user_args() + OS.get_cmdline_args()
 	for a in _all_args:
 		if a.begins_with("--proto="):
@@ -119,6 +123,8 @@ func _ready() -> void:
 	_diag_report()
 	set_process(true)
 
+	if _mute:
+		Audio.set_ambient(false)
 func _apply_proto() -> void:
 	var p: Dictionary = PROTOS[_proto]
 	TANK_W = p["outer_w"]
@@ -157,7 +163,7 @@ func _build_environment() -> void:
 	_env.volumetric_fog_ambient_inject = 0.28
 	_env.fog_enabled = false
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.25
+	_env.glow_intensity = 0.10   # toned down: natural lens glow on LED speculars, not haze
 	_env.ssr_enabled = true
 	_env.volumetric_fog_temporal_reprojection_enabled = true
 
@@ -211,11 +217,17 @@ func _build_tank() -> void:
 	_glass_mat.set_shader_parameter("tint", Color(0.85, 0.95, 0.93, 1.0))
 	_glass_mat.set_shader_parameter("absorption", Color(0.35, 0.62, 0.55, 1.0))
 	_glass_mat.set_shader_parameter("pane_thickness", GLASS_T)
-	# Front-pane scratch variant: Proto A carries a MAT_glass_scr surface slot;
-	# Proto B has none, so the scratch look goes on the bow pane instead.
+	# Imperfections on EVERY pane, subtle but discoverable: brush scratches +
+	# faint leakage-brush grime. Proto A's MAT_glass_scr slot and Proto B's bow
+	# pane use the same look; the waterline band lives in the shader.
+	var scratch_tex := load("res://assets/textures/fab/normalized/T_scratches_brush_2k.png")
+	var dirt_tex := load("res://assets/textures/fab/normalized/T_leakage_brush_2k.png")
 	_glass_scr_mat = _glass_mat.duplicate()
-	_glass_scr_mat.set_shader_parameter("scratch_tex", load("res://assets/textures/fab/normalized/T_scratches_brush_2k.png"))
-	_glass_scr_mat.set_shader_parameter("scratch_fac", 0.05)
+	for gm in [_glass_mat, _glass_scr_mat]:
+		gm.set_shader_parameter("scratch_tex", scratch_tex)
+		gm.set_shader_parameter("scratch_fac", 0.15)
+		gm.set_shader_parameter("dirt_tex", dirt_tex)
+		gm.set_shader_parameter("dirt_fac", 0.35)
 	# Instantiate the finished frame GLB at 1:1 (never scaled) and center it.
 	var p: Dictionary = PROTOS[_proto]
 	_glb = load(p["glb"]).instantiate(PackedScene.GEN_EDIT_STATE_DISABLED)
@@ -603,10 +615,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		elif k.keycode == KEY_F12:
 			_take_screenshot("f12")
-		elif k.keycode == KEY_C:
-			_toggle_duck_cam()
-		elif k.keycode == KEY_F:
-			_toggle_fish_cam()
+		elif k.keycode == KEY_TAB:
+			_cycle_cam()
 		elif k.keycode == KEY_LEFT or k.keycode == KEY_RIGHT:
 			_cycle_fish(k.keycode == KEY_RIGHT)
 
@@ -674,10 +684,35 @@ func _cycle_fish(forward: bool) -> void:
 		idx = (idx + (1 if forward else -1) + _fish.size()) % _fish.size()
 	_cam.set_follow_target(_fish[idx], 0.06)
 
+## Unified camera cycle (single Tab key): free -> duck-cam -> fish-cam -> free.
+## Mode is derived live from the camera's follow target, so WASD-release back to
+## free (inside fly_camera.gd) never desyncs the cycle. Transitions reuse the
+## rig's eased focus/distance lerp, so switching is seamless (no snap).
+func _cycle_cam() -> void:
+	var following: Node3D = _cam.get_follow_target()
+	if following == null:
+		# FREE -> DUCK (falls back to FISH when the duck layer is disabled)
+		if _duck != null:
+			_cam.set_follow_target(_duck)
+		elif not _fish.is_empty():
+			_fish_idx = randi() % _fish.size()
+			_cam.set_follow_target(_fish[_fish_idx])
+	elif following == _duck:
+		# DUCK -> FISH
+		if _fish.is_empty():
+			_cam.clear_follow_target()
+		else:
+			_fish_idx = (_fish_idx + 1) % _fish.size() if _fish_idx >= 0 else randi() % _fish.size()
+			_cam.set_follow_target(_fish[_fish_idx])
+	else:
+		# FISH -> FREE
+		_cam.clear_follow_target()
+		_fish_idx = -1
 # ---------------------------------------------------------------- fish
 # Species params from kintzo/aquarium-fish-closeup (shared/species_parameters.json):
 # lengths are real-world mm; cruise/max in m/s; drag = linear decay per s;
 # depth_frac: 0 = surface, 1 = bed. Counts are ours, tuned for perf.
+const FISH_SCALE := 1.25          # all fish 25% larger than the species table's real-world lengths
 const SPECIES := [
 	{"name": "cardinal_tetra", "count": 4, "glb": "res://assets/fish/cardinal_tetra.glb", "length_m": 0.043, "cruise": 0.09, "max_spd": 0.36, "drag": 2.4, "tail_hz": 4.5, "depth_frac": 0.47},
 	{"name": "panda_corydoras", "count": 2, "glb": "res://assets/fish/panda_corydoras.glb", "length_m": 0.0546, "cruise": 0.056, "max_spd": 0.3, "drag": 4.0, "tail_hz": 3.8, "depth_frac": 0.91},
@@ -691,7 +726,7 @@ func _spawn_fish() -> void:
 		for i in int(sp["count"]):
 			var f := Node3D.new()
 			f.set_script(load("res://scripts/fish.gd"))
-			var s := float(sp["length_m"])
+			var s := float(sp["length_m"]) * FISH_SCALE   # all fish 25% larger
 			f.position = Vector3(
 				randf_range(-TANK_W * 0.35, TANK_W * 0.35),
 				randf_range(FLOOR_Y + s * 2.0, WATER_Y - s * 2.0),
@@ -799,6 +834,9 @@ func _build_ui() -> void:
 	_ui.set_script(load("res://scripts/tech_ui.gd"))
 	_ui.call("setup", _env, _lights)
 	add_child(_ui)
+	# Toggleable performance overlay (P key), top-right; hidden by default.
+	_perf_overlay = load("res://scripts/perf_overlay.gd").new()
+	add_child(_perf_overlay)
 
 func _iso_on(what: String) -> bool:
 	var any_include := false

@@ -16,7 +16,7 @@ var bounds_z := 0.18
 # --- body calibration -----------------------------------------------------
 const TARGET_WIDTH := 0.15       # desired hull width in metres (was ~0.05)
 # --- motion constants (subtle, aquarium-realistic) ---------------------------
-const WATERLINE_FRAC := 0.30     # fraction of model height kept ABOVE water
+const WATERLINE_FRAC := 0.15     # fraction of model height kept BELOW water — duck rides high
                                  # (model includes its own float ring; ring
                                  #  straddles the waterline like real buoy)
 const YAW_OFFSET := PI           # model faces +Z; nose must face -Z (travel)
