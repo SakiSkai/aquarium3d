@@ -2,7 +2,7 @@
 // Dielectric reflectance from real IOR (~1.51), Beer-Lambert thickness
 // tint, screen-space refraction bend, subtle scratch roughness.
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_back;
+render_mode blend_mix, depth_draw_never, cull_disabled;
 
 uniform sampler2D screen_tex : source_color, hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform float glass_ior = 1.51;
@@ -11,11 +11,16 @@ uniform vec3 tint = vec3(0.93, 0.99, 0.98);
 uniform vec3 absorption = vec3(0.30, 0.55, 0.48); // extinction coefficients
 uniform float bend = 0.35;
 uniform float reflect_strength = 1.0;
-uniform float scratch = 0.06;
+uniform float scratch = 0.12;
 
 // Optional scratch-brush overlay (front pane only; enabled from GDScript).
 uniform sampler2D scratch_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform float scratch_fac = 0.0;
+// Optional grime overlay (all panes; enabled from GDScript). Leakage-brush
+// mask darkens/tints the pane subtly so imperfections read from every side,
+// including from inside the water (panes are double-sided now).
+uniform sampler2D dirt_tex : source_color, filter_linear_mipmap;
+uniform float dirt_fac = 0.0;
 
 void fragment() {
 	vec3 n = normalize(NORMAL);
@@ -56,6 +61,12 @@ void fragment() {
 	if (scratch_fac > 0.001) {
 		vec3 br = texture(scratch_tex, UV).rgb;
 		col *= mix(vec3(1.0), br, scratch_fac);
+	}
+	if (dirt_fac > 0.001) {
+		// Grime streaks: darken toward the dark channels of the brush mask.
+		vec3 d = texture(dirt_tex, UV * vec2(1.0, 1.7) + vec2(0.11, 0.37)).rgb;
+		float lum = dot(d, vec3(0.333));
+		col *= mix(vec3(1.0), vec3(0.72, 0.78, 0.70), (1.0 - lum) * dirt_fac);
 	}
 
 	ALBEDO = col;
