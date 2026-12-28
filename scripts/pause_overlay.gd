@@ -109,7 +109,7 @@ func _process(_delta: float) -> void:
 	if not visible:
 		return
 	_acc += _delta
-	if _acc < 0.09:
+	if _acc < 1.0 / 24.0: # step the logo jitter on the cinematic 24 fps clock
 		return
 	_acc = 0.0
 	_jitter_left -= 1

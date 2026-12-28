@@ -8,14 +8,13 @@ extends Camera3D
 ##   - Space/Shift: rise / descend
 ##   - Ctrl / Alt : 4x boost / 0.1x precision while held
 ##   - RMB hold   : temporary mouse-look (no capture needed)
-##   - double-click: raycast-focus F onto the point under the cursor
 ##   - MMB drag   : pan F in the camera plane (track dolly)
 ##   - R          : reset to default framing
 ##
 ## All motion is frame-rate independent: alpha = 1 - exp(-k * dt).
 
 const LOOK_SENS := 0.0025          # rad per pixel of mouse motion
-const BASE_SPEED := 0.4375          # m/s of focus travel at 1 m focus distance (+25%)
+const BASE_SPEED := 0.525          # m/s of focus travel at 1 m focus distance (+20%)
 const MIN_DIST := 0.015            # macro zoom limit (m)
 const MAX_DIST := 2.0              # tank-snug wide zoom limit (m): the 1.2 m tank always fills the frame
 const PITCH_LIMIT := deg_to_rad(89.9)
@@ -99,9 +98,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				_zoom(mb.button_index == MOUSE_BUTTON_WHEEL_UP)
-			MOUSE_BUTTON_LEFT:
-				if mb.pressed and mb.double_click:
-					_focus_pick()
 			MOUSE_BUTTON_RIGHT:
 				# RMB hold = temporary look; nothing to track beyond is_mouse_button_pressed
 				pass
@@ -121,22 +117,6 @@ func _pan(rel: Vector2) -> void:
 	var up := global_transform.basis.y
 	_want += (-right * rel.x + up * rel.y) * scale
 	_want = _clamp_focus(_want)
-
-func _focus_pick() -> void:
-	# Maya-style frame/focus: raycast through the cursor, move focus to the hit.
-	var vp := get_viewport()
-	if vp == null:
-		return
-	var mouse_pos := vp.get_mouse_position()
-	var origin := project_ray_origin(mouse_pos)
-	var dir := project_ray_normal(mouse_pos)
-	var space := get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 200.0, 0xFFFFFFFF)
-	var hit := space.intersect_ray(q)
-	if hit is Dictionary and hit.has("position"):
-		_want = _clamp_focus(hit["position"])
-	else:
-		_want = _clamp_focus(origin + dir * MAX_DIST)
 
 # ---------------------------------------------------------------- per-frame rig update
 func _process(delta: float) -> void:

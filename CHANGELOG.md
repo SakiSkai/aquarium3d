@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+- **Double-click camera focus**: double-clicking no longer raycast-focuses the
+  free-cam target; the feature (and its code) is gone.
+
+### Changed
+- **Faster free-cam navigation**: base fly speed +20 % (`BASE_SPEED`
+  0.4375 → 0.525 m/s).
+- **VHS pause effect processed at cinematic 24 fps**: the freeze-frame grain,
+  dropout and logo-jitter clocks now quantize to 24 Hz instead of 10–12 Hz.
+
+### Added
+- **Keybind hints in the UI strip**: a compact always-visible reference under
+  the `?` help button lists all camera/input shortcuts.
+
 ## [1.1.0] - 2026-12-29
 
 ### Changed

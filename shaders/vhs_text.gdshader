@@ -21,7 +21,7 @@ void fragment() {
 	float scan = 0.5 + 0.5 * cos(px.y * 3.14159265);
 	float a = c.a * (1.0 - scanline_strength * scan);
 	// Occasional dropout rows slice through the logo like damaged tape
-	float tq = floor(TIME * 12.0);
+	float tq = floor(TIME * 24.0); // quantized clock: cinematic 24 fps
 	float row = floor(px.y / 4.0);
 	float drop = step(0.97, hash12(vec2(row, tq)));
 	a *= 1.0 - drop * dropout_amount;

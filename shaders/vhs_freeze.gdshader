@@ -19,7 +19,7 @@ float hash12(vec2 p) {
 
 void fragment() {
 	vec2 px = UV * screen_size;
-	float tq = floor(TIME * 10.0); // quantized clock: grain hops ~10 Hz like tape noise
+	float tq = floor(TIME * 24.0); // quantized clock: grain hops at cinematic 24 fps
 	vec2 uv = UV;
 
 	// Horizontal tears: random 3px bands slip sideways (tracking errors)

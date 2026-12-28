@@ -3,7 +3,7 @@ extends CanvasLayer
 ## main.gd calls setup() before add_child(); the strip is built in _ready().
 ## Every Button has FOCUS_NONE so Tab stays the game's camera-cycle key.
 
-const HINT_ALL := "Wheel zoom · RMB look · MMB pan · WASD fly · Ctrl/Alt speed · Space/Shift up/down · dbl-click focus · R reset · Tab cycle cam (free/duck/fish) · ←/→ fish · P perf overlay · ESC pause · F12 screenshot · 1-4 toggles"
+const HINT_ALL := "Wheel zoom · RMB look · MMB pan · WASD fly · Ctrl/Alt speed · Space/Shift up/down · R reset · Tab cycle cam (free/duck/fish) · ←/→ fish · P perf overlay · ESC pause · F12 screenshot · 1-4 toggles"
 
 var _env: Environment
 var _lights: Node
@@ -61,6 +61,12 @@ func _ready() -> void:
 	box.add_child(help_row)
 	var help := _make_btn("? help", func() -> void: pass, HINT_ALL)
 	help_row.add_child(help)
+	# row 3: small always-visible keybind documentation
+	var keys := Label.new()
+	keys.text = "Tab cam · ←/→ fish · WASD fly · Space/Shift up·down\nCtrl boost · Alt precise · wheel zoom · RMB look · MMB pan\nR reset · 1-4 toggles · P perf · ESC pause · F12 shot"
+	keys.add_theme_font_size_override("font_size", 8)
+	keys.add_theme_color_override("font_color", Color(0.5, 0.58, 0.68, 0.9))
+	box.add_child(keys)
 
 # ---------------------------------------------------------------- widget helper
 func _make_btn(txt: String, cb: Callable, tip: String) -> Button:

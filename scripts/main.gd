@@ -596,7 +596,7 @@ func _build_light_rig() -> void:
 # ---------------------------------------------------------------- camera
 func _build_cameras() -> void:
 	# Single unified free-fly camera (scripts/fly_camera.gd): wheel dolly-zoom,
-	# WASD adaptive fly, RMB look, MMB pan, double-click focus, R reset.
+	# WASD adaptive fly, RMB look, MMB pan, R reset.
 	_cam = Camera3D.new()
 	_cam.set_script(FlyCameraScript)
 	_cam.far = 150.0
