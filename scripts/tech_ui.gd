@@ -3,19 +3,22 @@ extends CanvasLayer
 ## main.gd calls setup() before add_child(); the strip is built in _ready().
 ## Every Button has FOCUS_NONE so Tab stays the game's camera-cycle key.
 
-const HINT_ALL := "Wheel zoom · RMB look · MMB pan · WASD fly · Ctrl/Alt speed · Space/Shift up/down · R reset · Tab cycle cam (free/duck/fish) · ←/→ fish · P perf overlay · ESC pause · F12 screenshot · 1-4 toggles"
+const HINT_ALL := "Wheel zoom · RMB look · MMB pan · WASD fly · Ctrl/Alt speed · Space/Shift up/down · R reset · Tab cycle cam (free/duck/fish) · ←/→ fish · P perf overlay · ESC pause · F12 screenshot · 1-5 toggles"
 
 var _env: Environment
 var _lights: Node
+var _rt_controller: Node
 var _mode_btn: Button
 var _glow_btn: Button
 var _fog_btn: Button
 var _snd_btn: Button
+var _rt_btn: Button
 var _hotkeys: Dictionary = {}
 
-func setup(env: Environment, lights: Node) -> void:
+func setup(env: Environment, lights: Node, rt_controller: Node = null) -> void:
 	_env = env
 	_lights = lights
+	_rt_controller = rt_controller
 
 func _ready() -> void:
 	layer = 10
@@ -49,11 +52,17 @@ func _ready() -> void:
 	row.add_child(_fog_btn)
 	_snd_btn = _make_btn(_snd_text(), _on_ambient, "4  Toggle ambient sound")
 	row.add_child(_snd_btn)
+	_rt_btn = _make_btn(_rt_text(), _on_ray_tracing, "5  Toggle hybrid hardware ray tracing")
+	_rt_btn.disabled = not _rt_supported()
+	if not _rt_supported():
+		_rt_btn.tooltip_text = "Hardware ray tracing is unavailable on this GPU."
+	row.add_child(_rt_btn)
 
 	_hotkeys[KEY_1] = _on_mode
 	_hotkeys[KEY_2] = _on_glow
 	_hotkeys[KEY_3] = _on_fog
 	_hotkeys[KEY_4] = _on_ambient
+	_hotkeys[KEY_5] = _on_ray_tracing
 
 	# row 2: tiny help button listing every control
 	var help_row := HBoxContainer.new()
@@ -63,7 +72,7 @@ func _ready() -> void:
 	help_row.add_child(help)
 	# row 3: small always-visible keybind documentation
 	var keys := Label.new()
-	keys.text = "Tab cam · ←/→ fish · WASD fly · Space/Shift up·down\nCtrl boost · Alt precise · wheel zoom · RMB look · MMB pan\nR reset · 1-4 toggles · P perf · ESC pause · F12 shot"
+	keys.text = "Tab cam · ←/→ fish · WASD fly · Space/Shift up·down\nCtrl boost · Alt precise · wheel zoom · RMB look · MMB pan\nR reset · 1-5 toggles · P perf · ESC pause · F12 shot"
 	keys.add_theme_font_size_override("font_size", 8)
 	keys.add_theme_color_override("font_color", Color(0.5, 0.58, 0.68, 0.9))
 	box.add_child(keys)
@@ -109,6 +118,13 @@ func _fog_text() -> String:
 func _snd_text() -> String:
 	return "SND: " + ("ON" if Audio.is_ambient_on() else "OFF")
 
+func _rt_supported() -> bool:
+	return _rt_controller != null and _rt_controller.has_method("is_ray_tracing_supported") and _rt_controller.is_ray_tracing_supported()
+
+func _rt_text() -> String:
+	var on: bool = _rt_controller != null and _rt_controller.has_method("is_ray_tracing_enabled") and _rt_controller.is_ray_tracing_enabled()
+	return "RT: " + ("ON" if on else "OFF")
+
 # ---------------------------------------------------------------- toggle handlers
 func _on_mode() -> void:
 	if _lights == null:
@@ -140,6 +156,14 @@ func _on_ambient() -> void:
 	if _snd_btn:
 		_snd_btn.text = _snd_text()
 
+func _on_ray_tracing() -> void:
+	if not _rt_supported():
+		return
+	_rt_controller.call("set_ray_tracing_enabled", not _rt_controller.is_ray_tracing_enabled())
+	Audio.click()
+	if _rt_btn:
+		_rt_btn.text = _rt_text()
+
 # ---------------------------------------------------------------- hotkeys 1-4
 func _unhandled_input(event: InputEvent) -> void:
 	if get_tree().paused:
@@ -147,7 +171,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		match k.keycode:
-			KEY_1, KEY_2, KEY_3, KEY_4:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
 				var cb: Callable = _hotkeys.get(k.keycode)
 				if cb.is_valid():
 					cb.call()

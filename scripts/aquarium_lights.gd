@@ -6,7 +6,7 @@ extends Node3D
 ##     approximations of real fixture channels, plus one explicit deep-blue
 ##     "moonlight" night channel like real controllers offer.
 ##   - Anchor-driven placement is kept: <P>_LED_<channel>[_NN] empties baked
-##     into the frame GLBs still locate one OmniLight3D per channel centroid.
+##     into the frame GLBs still locate one down-facing SpotLight3D per channel centroid.
 ##
 ## Channel model (day mode):
 ##   cool        -> main white channel, ~7000 K (freshwater planted daylight)
@@ -35,9 +35,10 @@ const MASTER_ENERGY := 0.55
 const E_MAIN := 1.00
 const E_WARM := 0.30
 const E_WALL := 0.18
-const E_OMNI := 0.10
+const E_ACCENT := 0.10
 const MOON_ENERGY := 0.045          # night channel output vs day master
-const OMNI_RANGE := 0.55
+const CHANNEL_RANGE := 0.65
+const UNDERWATER_RANGE := 0.315
 
 ## Emissive chip materials baked in the GLBs (resource_name -> day role).
 ## Opal diffuser and proto B's green channel read as the main white role so
@@ -47,7 +48,7 @@ const MAT_ROLE := {"MAT_led_cool": "main", "MAT_led_warm": "warm", "MAT_opal": "
 var glb_root: Node3D          # set by main.gd before add_child
 
 var _chan_lights: Array = []  # [{light, role, phase-energy}]
-var _omni_lights: Array = []
+var _accent_lights: Array = []
 var _chip_mats: Array = []    # [{mat, role}]
 var _master_on := true
 var _moon := false
@@ -67,7 +68,7 @@ var _lamp_pos := Vector3.ZERO   # world centroid of the rig lights (water Snell 
 func _ready() -> void:
 	var anchors := _scan_anchors()
 	_build_channel_lights(anchors)
-	_build_omni_lights(anchors)
+	_build_underwater_accents(anchors)
 	_collect_chip_materials()
 	# World centroid of the above-water channel lights -> water shader Snell
 	# coupling. Lights are children of this node at the origin, so .position is
@@ -76,15 +77,15 @@ func _ready() -> void:
 	var c := Vector3.ZERO
 	var n := 0
 	for entry in _chan_lights:
-		c += (entry["light"] as OmniLight3D).position
+		c += (entry["light"] as SpotLight3D).position
 		n += 1
 	if n == 0:
-		for entry in _omni_lights:   # no bar channels: fall back to omnis
-			c += (entry["light"] as OmniLight3D).position
+		for entry in _accent_lights: # no bar channels: fall back to underwater accents
+			c += (entry["light"] as SpotLight3D).position
 			n += 1
 	if n > 0:
 		_lamp_pos = c / float(n)
-	print("[aqualight] channels=%d omni=%d chip_mats=%d lamp_pos=%s" % [_chan_lights.size(), _omni_lights.size(), _chip_mats.size(), _lamp_pos])
+	print("[aqualight] channels=%d accents=%d chip_mats=%d lamp_pos=%s" % [_chan_lights.size(), _accent_lights.size(), _chip_mats.size(), _lamp_pos])
 
 # ---------------------------------------------------------------- public API (tech_ui.gd)
 func set_lights_enabled(on: bool) -> void:
@@ -174,23 +175,27 @@ func _build_channel_lights(anchors: Dictionary) -> void:
 			c += p
 		c /= float(pts.size())
 		var spec := _role_for_channel(String(keys[i]))
-		var l := _make_light(c, float(spec["energy"]))
+		var l := _make_down_spot(c, float(spec["energy"]), CHANNEL_RANGE, 80.0)
 		_chan_lights.append({"light": l, "kelvin": float(spec["kelvin"]), "energy": float(spec["energy"])})
 
-func _build_omni_lights(anchors: Dictionary) -> void:
+func _build_underwater_accents(anchors: Dictionary) -> void:
 	var pts: PackedVector3Array = anchors["omnis"]
 	if pts.is_empty():
 		return
 	for p in pts:
-		var l := _make_light(p, E_OMNI)
-		_omni_lights.append({"light": l})
+		var l := _make_down_spot(p, E_ACCENT, UNDERWATER_RANGE, 82.0)
+		_accent_lights.append({"light": l})
 
-func _make_light(pos: Vector3, rel_energy: float) -> OmniLight3D:
-	var l := OmniLight3D.new()
+func _make_down_spot(pos: Vector3, rel_energy: float, reach: float, angle: float) -> SpotLight3D:
+	var l := SpotLight3D.new()
 	l.position = pos
+	# SpotLight3D emits along local -Z; aim it down through the diffuser.
+	l.rotation.x = deg_to_rad(-90.0)
 	l.light_energy = rel_energy * MASTER_ENERGY
-	l.omni_range = OMNI_RANGE
-	l.light_volumetric_fog_energy = 0.3   # colored god rays through the fog
+	l.spot_range = reach
+	l.spot_angle = angle
+	l.spot_angle_attenuation = 0.35
+	l.light_volumetric_fog_energy = 0.08
 	l.shadow_enabled = false
 	add_child(l)
 	return l
@@ -266,7 +271,7 @@ func _process(delta: float) -> void:
 	_out_energy = level
 
 	for entry in _chan_lights:
-		var l := entry["light"] as OmniLight3D
+		var l := entry["light"] as SpotLight3D
 		var col: Color = kelvin_to_rgb(float(entry["kelvin"]))
 		l.light_color = col.lerp(MOON_COLOR, _moon_level)
 		# Warm channels dim out in moon mode like a real night mode.
@@ -275,10 +280,10 @@ func _process(delta: float) -> void:
 		if entry["kelvin"] < 4000.0:
 			fade *= MOON_ENERGY  # warm channels go extra-dim in moon mode
 		l.light_energy = role_e * MASTER_ENERGY * _master_level * fade
-	for entry in _omni_lights:
-		var l2 := entry["light"] as OmniLight3D
+	for entry in _accent_lights:
+		var l2 := entry["light"] as SpotLight3D
 		l2.light_color = Color(0.35, 0.55, 1.0).lerp(MOON_COLOR, _moon_level)
-		l2.light_energy = E_OMNI * MASTER_ENERGY * _master_level * lerpf(1.0, MOON_ENERGY * 2.0, _moon_level)
+		l2.light_energy = E_ACCENT * MASTER_ENERGY * _master_level * lerpf(1.0, MOON_ENERGY * 2.0, _moon_level)
 
 	# GLB emissive chips follow the real lights (no independent drift).
 	for entry in _chip_mats:
@@ -315,7 +320,9 @@ func _push_coupling() -> void:
 	if _sand_mat:
 		_sand_mat.set_shader_parameter("caustic_color", Color(
 			0.6 + 0.4 * _out_color.r, 0.6 + 0.4 * _out_color.g, 0.6 + 0.4 * _out_color.b, 1.0))
-		_sand_mat.set_shader_parameter("caustic_strength", clampf(_out_energy * 2.2, 0.0, 1.4))
+		# The old exposed sand floor is now covered by the Iwagumi carpet.
+		# Disable floor caustics so thin foliage gaps do not become white streaks.
+		_sand_mat.set_shader_parameter("caustic_strength", 0.0)
 	if _env:
 		var fog_e := Color(0.008, 0.02, 0.025, 1.0)
 		_env.volumetric_fog_emission = Color(

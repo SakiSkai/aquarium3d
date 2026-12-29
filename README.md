@@ -29,7 +29,11 @@ animated at runtime — there are no pre-baked videos or post-processing blurs.
 - **Rubber duck** — spring-damper buoyancy riding the analytic wave field, click to quack
   (which spawns a ripple), duck-cam follow mode.
 - **Bubbles, suspended motes, caustics** — procedural particle-ish systems with duck/bubble
-  wake interaction.
+  wake interaction. Bubbles rise under buoyancy, drift with water, stay inside the tank,
+  and inject a surface ripple when they pop.
+- **Interactive sand and pebble bed** — 2K sand/pebble maps, an instanced fine pebble layer,
+  static floor collision, and local settling/kick-up events driven by fish near the substrate.
+  Future floor decor can use the substrate's shared disturbance API.
 - **Natural aquarium LED rig** — day/moonlight fixture modelled from real aquarium LED
   specs (main white ≈7000 K, warm-white accents, deep-blue moonlight night channel);
   no RGB hue cycling. The rig is the scene's main light source: water surface tint,
@@ -41,7 +45,7 @@ animated at runtime — there are no pre-baked videos or post-processing blurs.
   tracking-tear shaders (scanlines, tape grain, head-switching noise).
 - **Fully procedural audio** — underwater ambience, duck quack and UI clicks are synthesized
   WAVs generated at startup; zero audio assets.
-- **Tech-demo UI panel** — on-screen toggles + number-key hotkeys for environment/debug options.
+- **Tech-demo UI panel** — on-screen toggles + number-key hotkeys for environment/debug options, including hybrid hardware ray tracing when supported.
 
 ### Experimental
 - **Ray tracing hook** (`--rt`) — vendored MIT community extension providing RT shadows and
@@ -61,9 +65,9 @@ aberration post effects — the look comes from the shaders and lighting, not po
 |---|---|
 | `ESC` | Pause / resume (VHS freeze-frame) |
 | `Tab` | Cycle camera: free → duck-cam → fish-cam → free |
-| `P` | Toggle the performance overlay (FPS, 0.1% low, VRAM) |
+| `P` | Toggle the performance overlay (visible by default; FPS, 0.1% low, VRAM) |
 | `←` / `→` | Cycle the focused fish (activates fish-cam) |
-| `1`–`4` | Tech-demo panel toggles (light mode, glow, fog, sound) |
+| `1`–`5` | Tech-demo panel toggles (light mode, glow, fog, sound, ray tracing) |
 | `F12` | Screenshot |
 
 Fly camera (`scripts/fly_camera.gd`): `WASD` move, `Space`/`Shift` up/down,
@@ -108,7 +112,7 @@ scenes/main.tscn         main scene
 scripts/                 all game logic (GDScript)
 shaders/                 water, glass, sand, bubbles, duck, VHS, dome
 assets/fish/             fish GLB models + textures + species parameters
-assets/models/           decor (rocks, plant) glTF
+assets/models/           Proto A tank and Iwagumi aquascape GLB; Blender source is retained under blender_source/
 assets/hdris/            environment HDRI (Poly Haven, CC0)
 assets/textures/         substrate textures (Poly Haven, CC0)
 addons/True_Ray_Tracing/ vendored MIT ray-tracing extension

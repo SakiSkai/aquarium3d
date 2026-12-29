@@ -1813,7 +1813,22 @@ func _extract_texture_bytes(tex: Texture2D) -> PackedByteArray:
 	if img.get_width() != TEX_ARRAY_SIZE or img.get_height() != TEX_ARRAY_SIZE:
 		img.resize(TEX_ARRAY_SIZE, TEX_ARRAY_SIZE, Image.INTERPOLATE_BILINEAR)
 
-	return img.get_data()
+	return _normalize_texture_layer(img.get_data())
+
+
+func _normalize_texture_layer(bytes: PackedByteArray) -> PackedByteArray:
+	var expected := TEX_ARRAY_SIZE * TEX_ARRAY_SIZE * 4
+	if bytes.size() == expected:
+		return bytes
+	# Keep the array upload valid even if an imported texture returns unexpected
+	# row/mipmap data. A white layer is safer than submitting a malformed slice.
+	var normalized := PackedByteArray()
+	normalized.resize(expected)
+	normalized.fill(255)
+	var copy_size := mini(bytes.size(), expected)
+	for i in copy_size:
+		normalized[i] = bytes[i]
+	return normalized
 
 
 func _collect_mesh_surfaces(
@@ -2286,7 +2301,8 @@ func _upload_texture_array() -> void:
 		fmt.width = TEX_ARRAY_SIZE
 		fmt.height = TEX_ARRAY_SIZE
 		fmt.array_layers = _texture_layers.size()
-		layers_data = _texture_layers.duplicate()
+		for layer in _texture_layers:
+			layers_data.append(_normalize_texture_layer(layer))
 
 	albedo_tex_array = rd.texture_create(fmt, RDTextureView.new(), layers_data)
 
@@ -3117,6 +3133,16 @@ func _hybrid_buffers(buffers: RenderSceneBuffersRD, view: int) -> Array[RID]:
 
 
 func _get_or_create_view_state(color_image: RID, size: Vector2i, hybrid_rids: Array[RID]) -> Dictionary:
+	# The compositor can be detached and reattached at runtime. During that
+	# transition the texture-array RID may still be invalid while the render
+	# callback is already running. Never submit a uniform set with an invalid
+	# binding-7 texture; rebuild it when possible and skip this frame otherwise.
+	if not albedo_tex_array.is_valid() or not rd.texture_is_valid(albedo_tex_array):
+		_upload_texture_array()
+		if not albedo_tex_array.is_valid() or not rd.texture_is_valid(albedo_tex_array):
+			return {}
+	if not tex_sampler.is_valid():
+		return {}
 	var key := color_image.get_id()
 
 	if _view_states.size() > 8:

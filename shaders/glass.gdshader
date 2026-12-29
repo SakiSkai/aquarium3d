@@ -2,7 +2,9 @@
 // Dielectric reflectance from real IOR (~1.51), Beer-Lambert thickness
 // tint, screen-space refraction bend, subtle scratch roughness.
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled;
+// Panes are closed thin solids: only the face toward the camera is shaded.
+// Drawing both sides amplified refraction and produced doubled texture edges.
+render_mode blend_mix, depth_draw_never, cull_back;
 
 uniform sampler2D screen_tex : source_color, hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform float glass_ior = 1.51;
@@ -18,7 +20,7 @@ uniform sampler2D scratch_tex : source_color, filter_linear_mipmap, repeat_disab
 uniform float scratch_fac = 0.0;
 // Optional grime overlay (all panes; enabled from GDScript). Leakage-brush
 // mask darkens/tints the pane subtly so imperfections read from every side,
-// including from inside the water (panes are double-sided now).
+// including from inside the water (closed pane meshes shade their visible face).
 uniform sampler2D dirt_tex : source_color, filter_linear_mipmap;
 uniform float dirt_fac = 0.0;
 
@@ -34,12 +36,11 @@ void fragment() {
 	// Screen-space refraction bend: view refracted through the pane.
 	// Per-channel IOR (crown-glass dispersion, R 1.505 / G 1.510 / B 1.518):
 	// each channel gets its own refract direction; the per-channel magnitude
-	// gains (0.85 / 1.0 / 1.15) deliberately exaggerate the spread so the
-	// fringe reads as ~1 px at grazing angles instead of vanishing below a
-	// pixel (real crown-glass dispersion is far too weak to see here).
+	// gains (0.85 / 1.0 / 1.15) keep the fringe subdued so the background
+	// remains coherent through the pane instead of splitting into visible bands.
 	float ior_r = glass_ior - 0.005;
 	float ior_b = glass_ior + 0.008;
-	float mag = bend * 0.02 * (1.0 - cos_t);
+	float mag = bend * 0.0045 * (1.0 - cos_t);
 	vec2 off_r = refract(-v, n, 1.0 / ior_r).xy * mag * 0.85;
 	vec2 off = refract(-v, n, 1.0 / glass_ior).xy * mag;
 	vec2 off_b = refract(-v, n, 1.0 / ior_b).xy * mag * 1.15;

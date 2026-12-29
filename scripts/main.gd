@@ -6,20 +6,12 @@ extends Node3D
 ## world-space AFTER the per-proto centering offset is applied by _build_tank().
 const PROTOS := {
 	"a": {
-		"glb": "res://assets/models/proto_a_slab_rimless.glb",
+		"glb": "res://assets/models/aquarium_iwagumi_proto_a.glb",
 		"offset": Vector3(-0.6, 0.0, 0.225),   # model spans x 0..1.2, z -0.45..0
 		"outer_w": 1.2, "outer_d": 0.45,
 		"floor_y": 0.048, "wall_top": 0.498, "water_y": 0.4305,
 		"inner_hx": 0.592, "z_back": -0.217, "z_front": 0.217,
 		"bow": false, "sagitta": 0.0,
-	},
-	"b": {
-		"glb": "res://assets/models/proto_b_bow_caprail.glb",
-		"offset": Vector3(0.0, 0.0, 1.589),    # plinth centre in model space
-		"outer_w": 1.216, "outer_d": 0.458,
-		"floor_y": 0.126, "wall_top": 0.576, "water_y": 0.5085,
-		"inner_hx": 0.6, "z_back": -0.261, "z_front": 0.189,  # z_front = bow chord
-		"bow": true, "sagitta": 0.08,
 	},
 }
 
@@ -27,6 +19,7 @@ const PROTOS := {
 var TANK_W := 1.2           # outer X width
 var TANK_D := 0.45          # outer Z depth
 const GLASS_T := 0.008       # pane thickness (both protos)
+const CONTENT_EDGE_MARGIN := 0.00015 # hairline tolerance at the glass/seal contact
 var WATER_Y := 0.4305        # water surface height
 var FLOOR_Y := 0.048         # interior floor (top of bottom glass)
 var WALL_TOP := 0.498        # interior wall top
@@ -51,11 +44,17 @@ var _fps_time := 0.0
 var _fish: Array = []
 var _water_mat: ShaderMaterial
 var _sand_mat: ShaderMaterial
+var _substrate: Node3D
 var _glass_mat: ShaderMaterial
 var _glass_scr_mat: ShaderMaterial
+var _bottom_glass_mat: StandardMaterial3D
 var _lights: Node3D
 var _rt := false
 var _we: WorldEnvironment
+var _rt_supported := false
+var _rt_effect: CompositorEffect
+var _rt_compositor: Compositor
+var _rt_active := false
 var _ui: CanvasLayer
 var _perf_overlay: CanvasLayer
 var _quitting := false
@@ -64,7 +63,6 @@ const WakeScript := preload("res://scripts/wake.gd")
 const FlyCameraScript := preload("res://scripts/fly_camera.gd")
 var _ripples: Array = []      # shared by reference with duck.gd
 var _duck: Node3D
-var _bubble_wake_next := 0.5  # next bubble-pop ripple time (main._t timebase)
 var _paused := false
 var _fish_idx := -1          # current fish index for the Tab camera cycle
 var _pause_overlay: CanvasLayer
@@ -188,26 +186,40 @@ func _build_environment() -> void:
 	we.environment = _env
 	add_child(we)
 	_we = we
-	if _rt:
-		_attach_ray_tracing(we)
+	# RT is attached after the directional light is created, in _build_light_rig().
 
 # Opt-in hardware ray tracing (Mode A): True_Ray_Tracing CompositorEffect in
 # hybrid mode â€” keeps Godot's own image (so custom shaders still render) and
 # adds ray-traced soft shadows + one-bounce GI on top.
-func _attach_ray_tracing(we: WorldEnvironment) -> void:
+func _attach_ray_tracing() -> void:
+	if _we == null:
+		return
 	var rd := RenderingServer.get_rendering_device()
 	if rd == null or not rd.has_feature(RenderingDevice.SUPPORTS_RAYTRACING_PIPELINE):
+		_rt_supported = false
 		push_warning("[rt] hardware ray tracing unavailable on this device; continuing without it")
 		return
-	var eff: CompositorEffect = load("res://addons/True_Ray_Tracing/RayTracing.gd").new()
-	eff.hybrid_mode = true
-	var comp := Compositor.new()
-	comp.compositor_effects = [eff]
-	we.compositor = comp
-	print("[rt] hybrid hardware ray tracing attached")
-	# Avoid double shadows: ray traced shadows replace the sun's shadow map.
+	_rt_supported = true
+	_rt_effect = load("res://addons/True_Ray_Tracing/RayTracing.gd").new()
+	_rt_effect.hybrid_mode = true
+	_rt_compositor = Compositor.new()
+	_rt_compositor.compositor_effects = [_rt_effect]
+	set_ray_tracing_enabled(_rt)
+
+func is_ray_tracing_supported() -> bool:
+	return _rt_supported
+
+func is_ray_tracing_enabled() -> bool:
+	return _rt_active
+
+func set_ray_tracing_enabled(on: bool) -> void:
+	if not _rt_supported or _we == null or _rt_compositor == null:
+		return
+	_rt_active = on
+	_we.compositor = _rt_compositor if on else null
 	if _sun:
-		_sun.shadow_enabled = false
+		_sun.shadow_enabled = not on
+	print("[rt] hybrid ray tracing %s" % ("enabled" if on else "disabled"))
 
 # ---------------------------------------------------------------- tank glass
 func _build_tank() -> void:
@@ -218,6 +230,14 @@ func _build_tank() -> void:
 	_glass_mat.set_shader_parameter("tint", Color(0.85, 0.95, 0.93, 1.0))
 	_glass_mat.set_shader_parameter("absorption", Color(0.35, 0.62, 0.55, 1.0))
 	_glass_mat.set_shader_parameter("pane_thickness", GLASS_T)
+	# The horizontal bottom pane is seen through the sand and water surfaces.
+	# Keep it clear and lightly tinted without sampling/refracting the screen a
+	# second time, which caused dark seams and doubled textures at grazing views.
+	_bottom_glass_mat = StandardMaterial3D.new()
+	_bottom_glass_mat.albedo_color = Color(0.9, 0.97, 0.96, 0.12)
+	_bottom_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_bottom_glass_mat.roughness = 0.12
+	_bottom_glass_mat.cull_mode = BaseMaterial3D.CULL_BACK
 	# Imperfections on EVERY pane, subtle but discoverable: brush scratches +
 	# faint leakage-brush grime. Proto A's MAT_glass_scr slot and Proto B's bow
 	# pane use the same look; the waterline band lives in the shader.
@@ -226,9 +246,9 @@ func _build_tank() -> void:
 	_glass_scr_mat = _glass_mat.duplicate()
 	for gm in [_glass_mat, _glass_scr_mat]:
 		gm.set_shader_parameter("scratch_tex", scratch_tex)
-		gm.set_shader_parameter("scratch_fac", 0.15)
+		gm.set_shader_parameter("scratch_fac", 0.035)
 		gm.set_shader_parameter("dirt_tex", dirt_tex)
-		gm.set_shader_parameter("dirt_fac", 0.35)
+		gm.set_shader_parameter("dirt_fac", 0.07)
 	# Instantiate the finished frame GLB at 1:1 (never scaled) and center it.
 	var p: Dictionary = PROTOS[_proto]
 	_glb = load(p["glb"]).instantiate(PackedScene.GEN_EDIT_STATE_DISABLED)
@@ -236,6 +256,31 @@ func _build_tank() -> void:
 	_glb.name = "ProtoGLB"
 	add_child(_glb)
 	_retarget_glb_materials()
+	_build_rock_collisions()
+
+func _build_rock_collisions() -> void:
+	if _glb == null:
+		return
+	for node in _glb.find_children("SM_Rock_*", "MeshInstance3D", true, false):
+		var rock := node as MeshInstance3D
+		if rock.mesh == null:
+			continue
+		var local_aabb := rock.mesh.get_aabb()
+		var body := StaticBody3D.new()
+		body.name = "Collision_" + rock.name
+		body.add_to_group("tank_obstacles")
+		# Keep the visual mesh as the static collider and publish its local
+		# footprint for the kinematic fish's matching ellipse-based avoidance.
+		body.set_meta("obstacle_half_x", local_aabb.size.x * 0.5)
+		body.set_meta("obstacle_half_z", local_aabb.size.z * 0.5)
+		body.set_meta("obstacle_top_y", local_aabb.position.y + local_aabb.size.y)
+		var collision := CollisionShape3D.new()
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(rock.mesh.get_faces())
+		collision.shape = shape
+		body.add_child(collision)
+		rock.get_parent().add_child(body)
+		body.transform = rock.transform
 
 ## Swap GLB glass surfaces to the runtime refraction shader and hide the GLB's
 ## static water block (the runtime wavy surface owns water; no z-fighting).
@@ -255,7 +300,11 @@ func _retarget_glb_materials() -> void:
 			var rname := _mat_name(am.surface_get_material(si))
 			if rname == "MAT_glass":
 				touched = true
-				var repl: Material = _glass_scr_mat if (BOW and mi.name == "SM_B_bow_glass") else _glass_mat
+				var repl: Material = _glass_mat
+				if mi.name == "SM_A_front_glass":
+					repl = _glass_scr_mat
+				if mi.name.contains("bottom_glass"):
+					repl = _bottom_glass_mat
 				am.surface_set_material(si, repl)
 			elif rname == "MAT_glass_scr":
 				touched = true
@@ -279,95 +328,16 @@ func _mat_name(m: Material) -> String:
 
 # ---------------------------------------------------------------- substrate & decor
 func _build_substrate_and_decor() -> void:
-	# Sand bed inside the tank
 	_sand_mat = ShaderMaterial.new()
-	_sand_mat.shader = load("res://shaders/sand.gdshader")
-	_sand_mat.set_shader_parameter("albedo_tex", load("res://assets/textures/sand_01_diff_2k.jpg"))
-	_sand_mat.set_shader_parameter("rough_tex", load("res://assets/textures/sand_01_rough_2k.jpg"))
-	_sand_mat.set_shader_parameter("nrm_tex", load("res://assets/textures/sand_01_normal_2k.jpg"))
-	_sand_mat.set_shader_parameter("uv_scale", 2.0)
-	_sand_mat.set_shader_parameter("caustic_strength", 1.0)
-
-	if _iso_on("sand"):
-		var sand := MeshInstance3D.new()
-		if BOW:
-			# Proto B: bow-planform mesh fills the bulge pocket between the side
-			# panes and the curved bow pane (chord at Z_FRONT, apex Z_FRONT+BOW_SAG).
-			sand.mesh = _make_bow_plan_mesh(INNER_HX, Z_BACK, Z_FRONT, BOW_SAG, 64, 24, 2.0 * INNER_HX, Z_FRONT + BOW_SAG - Z_BACK)
-			sand.position = Vector3(0, FLOOR_Y + 0.001, 0)
-		else:
-			var sm := PlaneMesh.new()
-			sm.size = Vector2(TANK_W - 2.0 * GLASS_T, TANK_D - 2.0 * GLASS_T)
-			sm.subdivide_width = 96
-			sm.subdivide_depth = 48
-			sand.mesh = sm
-			sand.position = Vector3(0, FLOOR_Y + 0.001, 0)
-		sand.material_override = _sand_mat
-		add_child(sand)
-
-	# Scan models: auto-scale by measured AABB.
-	if _iso_on("decor"):
-		# max_footprint keeps each model's horizontal extent inside the glass.
-		_place_model("res://assets/models/namaqualand_boulder_02/namaqualand_boulder_02.gltf", Vector3(-0.32, 0.0, 0.08), 0.34, Vector3.ZERO, Vector3(1.05, 0, 0.42))
-		_place_model("res://assets/models/namaqualand_rocks_01/namaqualand_rocks_01.gltf", Vector3(0.3, 0.0, -0.06), 0.22, Vector3.ZERO, Vector3(1.05, 0, 0.42))
-		_place_model("res://assets/models/pachira_aquatica_01/pachira_aquatica_01.gltf", Vector3(0.42, 0.0, 0.12), 0.42, Vector3.ZERO, Vector3(0.85, 0, 0.42))
-		_place_model("res://assets/models/pachira_aquatica_01/pachira_aquatica_01.gltf", Vector3(-0.48, 0.0, -0.12), 0.3, Vector3(0, 120, 0), Vector3(0.85, 0, 0.42))
-
-func _place_model(path: String, at: Vector3, target_height: float, extra_rot := Vector3.ZERO, max_footprint := Vector3.ZERO) -> void:
-	var scene: PackedScene = load(path)
-	if scene == null:
-		push_warning("missing model: " + path)
-		return
-	var inst := scene.instantiate(PackedScene.GEN_EDIT_STATE_DISABLED) # GEN_EDIT_STATE_MAIN AV-crashes exported (non-tools) builds: "Edit state is only for editors"
-	# Deterministic measurement: accumulate transforms manually. The engine
-	# has not updated global_transform yet at _ready time, so reading it
-	# gives stale/identity values and produced 2.5-4.5x oversized decor.
-	var acc: Array = [AABB()]
-	_measure_world_aabb(inst, Transform3D.IDENTITY, acc)
-	var aabb: AABB = acc[0]
-	add_child(inst)
-	inst.scale = Vector3.ONE
-	inst.rotation = extra_rot
-	var s := 1.0
-	if aabb.size.y > 0.001:
-		s = target_height / aabb.size.y
-	if max_footprint.x > 0.0:
-		s = minf(s, max_footprint.x / maxf(aabb.size.x, 0.001))
-	if max_footprint.z > 0.0:
-		s = minf(s, max_footprint.z / maxf(aabb.size.z, 0.001))
-	inst.scale = Vector3(s, s, s)
-	# Clamp position so the rotated+scaled footprint stays inside the glass.
-	var ry := extra_rot.y
-	var fx := (absf(cos(ry)) * aabb.size.x + absf(sin(ry)) * aabb.size.z) * s
-	var fz := (absf(sin(ry)) * aabb.size.x + absf(cos(ry)) * aabb.size.z) * s
-	var inner_x := TANK_W * 0.5 - GLASS_T
-	var inner_z := TANK_D * 0.5 - GLASS_T
-	# glTF meshes are NOT centered on the node origin; fold the rotated,
-	# scaled AABB center offset into the clamp or it pokes through the glass.
-	var c := (aabb.position + aabb.size * 0.5) * s
-	var ox := c.x * cos(ry) + c.z * sin(ry)
-	var oz := -c.x * sin(ry) + c.z * cos(ry)
-	var lim_x := maxf(0.0, inner_x - fx * 0.5)
-	var lim_z := maxf(0.0, inner_z - fz * 0.5)
-	var px := clampf(at.x, -lim_x - ox, lim_x - ox)
-	var pz := clampf(at.z, -lim_z - oz, lim_z - oz)
-	inst.position = Vector3(px, -aabb.position.y * s, pz)
-	# Aquatic plants get a subtle water-driven sway (node-level animation).
-	if "pachira" in path:
-		inst.set_script(load("res://scripts/plant_sway.gd"))
-
-func _measure_world_aabb(n: Node, parent_xform: Transform3D, acc: Array) -> void:
-	var xform := parent_xform
-	if n is Node3D:
-		xform = parent_xform * (n as Node3D).transform
-	if n is MeshInstance3D:
-		var mi := n as MeshInstance3D
-		if mi.mesh:
-			var wa := xform * mi.mesh.get_aabb()
-			var cur: AABB = acc[0]
-			acc[0] = wa if cur.size == Vector3.ZERO else cur.merge(wa)
-	for c in n.get_children():
-		_measure_world_aabb(c, xform, acc)
+	_sand_mat.shader = load("res://shaders/soil.gdshader")
+	# Keep substrate caustics restrained beneath the dense carpet so sparse
+	# leaf gaps do not read as bright streaks across the aquascape.
+	_sand_mat.set_shader_parameter("caustic_strength", 0.0)
+	_substrate = Node3D.new()
+	_substrate.name = "Substrate"
+	_substrate.set_script(load("res://scripts/substrate.gd"))
+	_substrate.call("configure", FLOOR_Y, INNER_HX, Z_BACK, Z_FRONT, BOW, BOW_SAG, _sand_mat, _iso_on("sand"), CONTENT_EDGE_MARGIN)
+	add_child(_substrate)
 
 # ---------------------------------------------------------------- water
 func _build_water() -> void:
@@ -378,9 +348,12 @@ func _build_water() -> void:
 	_water_mat.set_shader_parameter("wave_amp", 1.0)
 	_water_mat.set_shader_parameter("mean_depth", WATER_Y - FLOOR_Y)
 	# plane_size maps mesh UVs to world XZ metres (waves + ripples stay metric).
-	var ps := Vector2(2.0 * INNER_HX, Z_FRONT - Z_BACK)
+	var content_hx := INNER_HX - CONTENT_EDGE_MARGIN
+	var content_back := Z_BACK + CONTENT_EDGE_MARGIN
+	var content_front := Z_FRONT - CONTENT_EDGE_MARGIN
+	var ps := Vector2(2.0 * content_hx, content_front - content_back)
 	if BOW:
-		ps = Vector2(2.0 * INNER_HX, Z_FRONT + BOW_SAG - Z_BACK)
+		ps = Vector2(2.0 * content_hx, content_front + BOW_SAG - content_back)
 	_water_mat.set_shader_parameter("plane_size", ps)
 	# Blender preview-only leakage/staining mask, applied Godot-side per spec.
 	_water_mat.set_shader_parameter("leak_tex", load("res://assets/textures/fab/normalized/T_leakage_brush_2k.png"))
@@ -389,10 +362,10 @@ func _build_water() -> void:
 	if _iso_on("water"):
 		var surface := MeshInstance3D.new()
 		if BOW:
-			surface.mesh = _make_bow_plan_mesh(INNER_HX, Z_BACK, Z_FRONT, BOW_SAG, 96, 32, ps.x, ps.y)
+			surface.mesh = _make_bow_plan_mesh(content_hx, content_back, content_front, BOW_SAG, 96, 32, ps.x, ps.y)
 		else:
 			var pm := PlaneMesh.new()
-			pm.size = Vector2(TANK_W - 2.0 * GLASS_T, TANK_D - 2.0 * GLASS_T)
+			pm.size = Vector2(2.0 * content_hx, content_front - content_back)
 			pm.subdivide_width = 128
 			pm.subdivide_depth = 64
 			surface.mesh = pm
@@ -400,24 +373,6 @@ func _build_water() -> void:
 		surface.position = Vector3(0, WATER_Y, 0)
 		surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(surface)
-
-	# Water volume tint box (absorbs light with depth). For the bow proto the box
-	# stops at the chord plane so it never pokes through the curved pane.
-	if _iso_on("watervol"):
-		var tint := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(2.0 * INNER_HX, WATER_Y - FLOOR_Y, Z_FRONT - Z_BACK)
-		tint.mesh = bm
-		var tm := StandardMaterial3D.new()
-		tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		tm.albedo_color = Color(0.1, 0.3, 0.3, 0.10)
-		tm.roughness = 1.0
-		tm.cull_mode = BaseMaterial3D.CULL_BACK
-		tm.vertex_color_use_as_albedo = false
-		tint.material_override = tm
-		tint.position = Vector3(0, (WATER_Y + FLOOR_Y) * 0.5, (Z_BACK + Z_FRONT) * 0.5)
-		tint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(tint)
 
 ## Flat planar mesh with a circular-arc front edge (bow planform): Proto B's water
 ## surface and sand bed use it so contents fill the bow bulge pocket. UVs map to
@@ -457,57 +412,14 @@ func _make_bow_plan_mesh(hx: float, z_back: float, z_chord: float, sagitta: floa
 # ---------------------------------------------------------------- bubbles
 # ---------------------------------------------------------------- bubbles
 func _build_bubbles() -> void:
-	if _iso_on("bubbles"):
-		# Main stream: buoyant rise from an air stone, buoyancy-driven.
-		var stream_air := CPUParticles3D.new()
-		stream_air.position = Vector3(-0.15, FLOOR_Y + 0.02, -0.12)
-		stream_air.amount = 48
-		stream_air.lifetime = 2.2
-		stream_air.preprocess = 2.0
-		stream_air.emission_box_extents = Vector3(0.01, 0.005, 0.01)
-		stream_air.direction = Vector3(0, 1, 0)
-		stream_air.spread = 6.0
-		stream_air.gravity = Vector3(0, 0.28, 0)
-		stream_air.initial_velocity_min = 0.05
-		stream_air.initial_velocity_max = 0.12
-		stream_air.scale_amount_min = 0.7
-		stream_air.scale_amount_max = 1.3
-		var bm := SphereMesh.new()
-		bm.radius = 0.003
-		bm.height = 0.006
-		bm.radial_segments = 8
-		bm.rings = 6
-		stream_air.mesh = bm
-		stream_air.material_override = _bubble_material()
-		add_child(stream_air)
-		# Secondary micro-bubble stream near the rocks (finer, slower, denser).
-		var micro := CPUParticles3D.new()
-		micro.position = Vector3(0.28, FLOOR_Y + 0.03, -0.05)
-		micro.amount = 36
-		micro.lifetime = 3.0
-		micro.preprocess = 2.5
-		micro.emission_box_extents = Vector3(0.02, 0.004, 0.02)
-		micro.direction = Vector3(0, 1, 0)
-		micro.spread = 4.0
-		micro.gravity = Vector3(0, 0.18, 0)
-		micro.initial_velocity_min = 0.03
-		micro.initial_velocity_max = 0.08
-		micro.scale_amount_min = 0.35
-		micro.scale_amount_max = 0.7
-		var bm2 := SphereMesh.new()
-		bm2.radius = 0.0016
-		bm2.height = 0.0032
-		bm2.radial_segments = 6
-		bm2.rings = 5
-		micro.mesh = bm2
-		micro.material_override = _bubble_material()
-		add_child(micro)
-		print('[diag] bubble streams: main(48) + micro(36)')
-
-func _bubble_material() -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/bubble.gdshader")
-	return m
+	if not _iso_on("bubbles"):
+		return
+	var bubbles := Node3D.new()
+	bubbles.name = "Bubbles"
+	bubbles.set_script(load("res://scripts/bubbles.gd"))
+	bubbles.call("configure", FLOOR_Y, WATER_Y, INNER_HX, Z_BACK, Z_FRONT, _ripples, _substrate)
+	add_child(bubbles)
+	print("[diag] bottom-fed bubbles and surface wakes enabled")
 
 # ---------------------------------------------------------------- suspended motes
 # Restrained cloud of tiny motes drifting inside the water volume. This build's
@@ -517,47 +429,43 @@ func _build_motes() -> void:
 	if not _iso_on("motes"):
 		return
 	var motes := CPUParticles3D.new()
-	motes.amount = 64
-	motes.lifetime = 18.0
-	motes.preprocess = 14.0
+	motes.amount = 48
+	motes.lifetime = 12.0
+	motes.preprocess = 8.0
 	motes.emission_box_extents = Vector3(INNER_HX - 0.03, (WATER_Y - FLOOR_Y) * 0.5 - 0.03, (Z_FRONT - Z_BACK) * 0.5 - 0.03)
 	motes.position = Vector3(0, (WATER_Y + FLOOR_Y) * 0.5, (Z_BACK + Z_FRONT) * 0.5)
 	motes.direction = Vector3(0, 1, 0)
 	motes.spread = 180.0
 	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	motes.gravity = Vector3(0.0004, 0.0006, 0.0002) # terminal drift ~1 mm/s
-	motes.damping_min = 0.5
-	motes.damping_max = 0.5
-	motes.initial_velocity_min = 0.0
-	motes.initial_velocity_max = 0.004
+	motes.gravity = Vector3(0.0008, 0.0015, 0.0005)
+	motes.damping_min = 0.02
+	motes.damping_max = 0.04
+	motes.initial_velocity_min = 0.006
+	motes.initial_velocity_max = 0.018
 	motes.scale_amount_min = 0.6
 	motes.scale_amount_max = 1.8
 	var bm := SphereMesh.new()
-	bm.radius = 0.0009
-	bm.height = 0.0018
+	bm.radius = 0.00035
+	bm.height = 0.0007
 	bm.radial_segments = 6
 	bm.rings = 4
 	motes.mesh = bm
 	var mm := StandardMaterial3D.new()
-	mm.albedo_color = Color(0.82, 0.88, 0.85, 0.4)
+	mm.albedo_color = Color(0.78, 0.84, 0.82, 0.2)
 	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mm.roughness = 0.9
 	motes.material_override = mm
 	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(motes)
-	print('[diag] suspended motes: 64')
+	print('[diag] suspended motes: 48')
 
 # ---------------------------------------------------------------- wake ripples
 # Owns the shared ripple array: prunes dead ripples, injects bubble-pop
 # ripples, uploads the packed field to the water shader, feeds the duck clock.
 func _update_wake() -> void:
 	WakeScript.prune(_ripples, _t)
-	if _t >= _bubble_wake_next:
-		_bubble_wake_next = _t + randf_range(0.3, 1.1)
-		if randf() < 0.65:
-			WakeScript.add(_ripples, -0.15 + randf_range(-0.02, 0.02), -0.12 + randf_range(-0.02, 0.02), _t, randf_range(0.4, 0.9))
-		else:
-			WakeScript.add(_ripples, 0.28 + randf_range(-0.02, 0.02), -0.05 + randf_range(-0.02, 0.02), _t, randf_range(0.3, 0.6))
+	if _substrate:
+		_substrate.call("step", _t, get_process_delta_time())
 	if _water_mat:
 		_water_mat.set_shader_parameter("ripples", WakeScript.pack(_ripples))
 		_water_mat.set_shader_parameter("wake_t", _t)
@@ -587,11 +495,17 @@ func _build_light_rig() -> void:
 
 	# Fill light retuned to complement the aquarium LED rig as main light source:
 	# low neutral lift only — the rig drives color/level, this just lifts the floor.
-	var fill := OmniLight3D.new()
+	var fill := SpotLight3D.new()
 	fill.position = Vector3(0, WATER_Y + 0.25, 0)
+	fill.rotation.x = deg_to_rad(-90.0)
 	fill.light_color = Color(0.75, 0.85, 1.0)
-	fill.light_energy = 0.18
+	fill.light_energy = 0.08
+	fill.spot_range = WATER_Y + 0.25 - FLOOR_Y + 0.01
+	fill.spot_angle = 80.0
+	fill.spot_angle_attenuation = 0.35
+	fill.light_volumetric_fog_energy = 0.06
 	add_child(fill)
+	_attach_ray_tracing()
 
 # ---------------------------------------------------------------- camera
 func _build_cameras() -> void:
@@ -736,6 +650,12 @@ func _spawn_fish() -> void:
 			f.set("TANK_D", TANK_D)
 			f.set("GLASS_T", GLASS_T)
 			f.set("WATER_Y", WATER_Y)
+			f.set("FLOOR_Y", FLOOR_Y)
+			f.set("Z_BACK", Z_BACK)
+			f.set("Z_FRONT", Z_FRONT)
+			f.set("BOW", BOW)
+			f.set("BOW_SAG", BOW_SAG)
+			f.set("substrate", _substrate)
 			f.set("species", sp)
 			add_child(f)
 			_fish.append(f)
@@ -841,9 +761,9 @@ func _build_aquarium_lights() -> void:
 func _build_ui() -> void:
 	_ui = CanvasLayer.new()
 	_ui.set_script(load("res://scripts/tech_ui.gd"))
-	_ui.call("setup", _env, _lights)
+	_ui.call("setup", _env, _lights, self)
 	add_child(_ui)
-	# Toggleable performance overlay (P key), top-right; hidden by default.
+	# Toggleable performance overlay (P key), top-right; visible by default.
 	_perf_overlay = load("res://scripts/perf_overlay.gd").new()
 	add_child(_perf_overlay)
 

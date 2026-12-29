@@ -18,6 +18,12 @@ var TANK_W := 1.2
 var TANK_D := 0.45
 var GLASS_T := 0.008
 var WATER_Y := 0.455
+var FLOOR_Y := 0.048
+var Z_BACK := -0.217
+var Z_FRONT := 0.217
+var BOW := false
+var BOW_SAG := 0.0
+var substrate: Node3D
 
 var species: Dictionary = {}
 
@@ -35,9 +41,13 @@ var _roll := 0.0
 var _prev_fwd := Vector3.FORWARD
 var _turn_cd := 0.0        # turn one-shot cooldown timer
 var _oneshot_active := false
+var _sand_disturb_cd := 0.0
+var _obstacles: Array[Node3D] = []
+var _obstacles_cached := false
 
 var _hx: float
 var _hz: float
+var _back_z: float
 var _y_bot: float          # bottom of this species' depth band
 var _y_top: float          # top of this species' depth band
 
@@ -45,6 +55,7 @@ func _ready() -> void:
 	_rng.randomize()
 	_hx = TANK_W * 0.5 - GLASS_T
 	_hz = TANK_D * 0.5 - GLASS_T
+	_back_z = Z_BACK
 
 	# --- instance the GLB and calibrate scale to the species' real length ---
 	var scene: PackedScene = load(species.get("glb", ""))
@@ -64,23 +75,27 @@ func _ready() -> void:
 		_prepare_animations()
 		_play_loop("Cruise")
 	# Start inside this species' depth band (main spawns loosely; correct now).
-	var y0 := lerpf(WATER_Y - 0.03, GLASS_T + 0.025, float(species.get("depth_frac", 0.5)))
-	global_position = Vector3(global_position.x, clampf(y0 + _rng.randf_range(-0.03, 0.03), GLASS_T + 0.02, WATER_Y - 0.02), global_position.z)
+	var floor_clearance := maxf(0.012, len_m * 0.42)
+	var swim_floor := FLOOR_Y + floor_clearance
+	var y0 := lerpf(WATER_Y - 0.03, swim_floor, float(species.get("depth_frac", 0.5)))
+	global_position = Vector3(global_position.x, clampf(y0 + _rng.randf_range(-0.03, 0.03), swim_floor, WATER_Y - 0.02), global_position.z)
 
 	var cruise := float(species.get("cruise", 0.07))
 	_speed_mul = _rng.randf_range(0.75, 1.3)
 	_retarget_t = _rng.randf_range(0.0, 2.0)
-	_pick_target()
 	vel = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.2, 0.2), _rng.randf_range(-1, 1)).normalized() * cruise
 
 	# Depth band: fraction 0 = surface, 1 = bed (species_parameters convention).
 	var frac := clampf(float(species.get("depth_frac", 0.5)), 0.0, 1.0)
-	var col_bot := GLASS_T + 0.02
+	var col_bot := swim_floor
 	var col_top := WATER_Y - 0.02
 	var band := 0.055
 	var pref := lerpf(col_top, col_bot, frac)
 	_y_top = clampf(pref + band, col_bot + 0.01, col_top)
 	_y_bot = clampf(pref - band, col_bot, col_top - 0.01)
+	_pick_target()
+	if _blocked_by_rock(global_position):
+		global_position = _target
 
 	add_to_group("fish")
 
@@ -123,11 +138,40 @@ func _rest_z_span(n: Node) -> float:
 	return acc.size.z if not first else 0.0
 
 func _pick_target() -> void:
-	_target = Vector3(
-		_rng.randf_range(-_hx + 0.06, _hx - 0.06),
-		_rng.randf_range(_y_bot + 0.02, _y_top - 0.02),
-		_rng.randf_range(-_hz + 0.05, _hz - 0.05))
+	_cache_obstacles()
+	for attempt in 12:
+		var tx := _rng.randf_range(-_hx + 0.06, _hx - 0.06)
+		var zmax := _front_z_at(tx) - 0.05
+		var candidate := Vector3(
+			tx,
+			_rng.randf_range(_y_bot + 0.02, _y_top - 0.02),
+			_rng.randf_range(_back_z + 0.05, maxf(_back_z + 0.06, zmax)))
+		if not _blocked_by_rock(candidate):
+			_target = candidate
+			break
 	_retarget_t = _rng.randf_range(2.5, 6.0)
+
+func _cache_obstacles() -> void:
+	if _obstacles_cached:
+		return
+	_obstacles_cached = true
+	for node in get_tree().get_nodes_in_group("tank_obstacles"):
+		if node is Node3D:
+			_obstacles.append(node as Node3D)
+
+func _blocked_by_rock(p: Vector3) -> bool:
+	var fish_len := float(species.get("length_m", 0.05)) * 1.25
+	for obstacle in _obstacles:
+		var local := obstacle.to_local(p)
+		var top := float(obstacle.get_meta("obstacle_top_y", 0.03))
+		if local.y - fish_len * 0.25 > top + 0.006:
+			continue
+		var rx := float(obstacle.get_meta("obstacle_half_x", 0.03)) + fish_len * 0.22
+		var rz := float(obstacle.get_meta("obstacle_half_z", 0.03)) + fish_len * 0.22
+		var ellipse := Vector2(local.x / rx, local.z / rz)
+		if ellipse.length_squared() < 1.0:
+			return true
+	return false
 
 func _cache_peers() -> void:
 	if _peers_cached:
@@ -158,10 +202,29 @@ func _process(delta: float) -> void:
 	var m := 0.07
 	if pos.x < -_hx + m: acc.x += (_hx - m - pos.x) / m * cruise * 6.0
 	if pos.x > _hx - m: acc.x -= (pos.x - (_hx - m)) / m * cruise * 6.0
-	if pos.z < -_hz + m: acc.z += (_hz - m - pos.z) / m * cruise * 6.0
-	if pos.z > _hz - m: acc.z -= (pos.z - (_hz - m)) / m * cruise * 6.0
+	if pos.z < _back_z + m: acc.z += (_back_z + m - pos.z) / m * cruise * 6.0
+	var local_front := _front_z_at(pos.x)
+	if pos.z > local_front - m: acc.z -= (pos.z - (local_front - m)) / m * cruise * 6.0
 	if pos.y < _y_bot + 0.03: acc.y += (_y_bot + 0.03 - pos.y) / 0.03 * cruise * 6.0
 	if pos.y > _y_top - 0.03: acc.y -= (pos.y - (_y_top - 0.03)) / 0.03 * cruise * 6.0
+	# Rock steering uses the same footprints as the static collision bodies.
+	var fish_len := float(species.get("length_m", 0.05)) * 1.25
+	for obstacle in _obstacles:
+		var local := obstacle.to_local(pos)
+		var top := float(obstacle.get_meta("obstacle_top_y", 0.03))
+		if local.y - fish_len * 0.25 > top + 0.006:
+			continue
+		var rx := float(obstacle.get_meta("obstacle_half_x", 0.03)) + fish_len * 0.22
+		var rz := float(obstacle.get_meta("obstacle_half_z", 0.03)) + fish_len * 0.22
+		var normalized := Vector2(local.x / rx, local.z / rz)
+		var radial := normalized.length()
+		if radial < 1.65:
+			var away_local := Vector3(local.x / (rx * rx), 0.0, local.z / (rz * rz))
+			if away_local.length_squared() < 0.000001:
+				away_local = Vector3.RIGHT
+			var direction := (obstacle.global_basis * away_local.normalized()).normalized()
+			var force := (1.65 - radial) / 0.65
+			acc += direction * force * cruise * 6.0
 
 	# --- loose schooling: separation + alignment + weak cohesion ---
 	if not _peers.is_empty():
@@ -205,15 +268,41 @@ func _process(delta: float) -> void:
 		spd = min_spd
 
 	pos += vel * delta
+	# Floor proximity is an interaction event, not a rigid-body response: the
+	# fish rig remains kinematic, with its body clearance included in the limit.
+	_sand_disturb_cd = maxf(0.0, _sand_disturb_cd - delta)
+	if substrate and pos.y <= FLOOR_Y + maxf(0.025, fish_len * 0.65) and _sand_disturb_cd <= 0.0:
+		substrate.call("disturb", Vector3(pos.x, FLOOR_Y, pos.z), vel, maxf(0.018, fish_len * 0.45), clampf(spd / maxf(cruise, 0.01) * 0.16, 0.08, 0.7))
+		_sand_disturb_cd = 0.22
 	# hard clamp inside the species' depth band with soft bounce
 	if pos.x < -_hx + 0.015:
 		pos.x = -_hx + 0.015; vel.x = abs(vel.x) * 0.5
 	if pos.x > _hx - 0.015:
 		pos.x = _hx - 0.015; vel.x = -abs(vel.x) * 0.5
-	if pos.z < -_hz + 0.015:
-		pos.z = -_hz + 0.015; vel.z = abs(vel.z) * 0.5
-	if pos.z > _hz - 0.015:
-		pos.z = _hz - 0.015; vel.z = -abs(vel.z) * 0.5
+	if pos.z < _back_z + 0.015:
+		pos.z = _back_z + 0.015; vel.z = abs(vel.z) * 0.5
+	var front_limit := _front_z_at(pos.x) - 0.015
+	if pos.z > front_limit:
+		pos.z = front_limit; vel.z = -abs(vel.z) * 0.5
+	for obstacle in _obstacles:
+		var local := obstacle.to_local(pos)
+		var top := float(obstacle.get_meta("obstacle_top_y", 0.03))
+		if local.y - fish_len * 0.25 > top + 0.006:
+			continue
+		var rx := float(obstacle.get_meta("obstacle_half_x", 0.03)) + fish_len * 0.22
+		var rz := float(obstacle.get_meta("obstacle_half_z", 0.03)) + fish_len * 0.22
+		var normalized := Vector2(local.x / rx, local.z / rz)
+		if normalized.length_squared() < 1.0:
+			if normalized.length_squared() < 0.000001:
+				normalized = Vector2.RIGHT
+			else:
+				normalized = normalized.normalized()
+			local.x = normalized.x * rx
+			local.z = normalized.y * rz
+			pos = obstacle.to_global(local)
+			var away_local := Vector3(local.x / (rx * rx), 0.0, local.z / (rz * rz)).normalized()
+			var direction := (obstacle.global_basis * away_local).normalized()
+			vel += direction * cruise * 0.5
 	if pos.y < _y_bot:
 		pos.y = _y_bot; vel.y = abs(vel.y) * 0.5
 	if pos.y > _y_top:
@@ -264,3 +353,11 @@ func _process(delta: float) -> void:
 				_oneshot_active = true
 				_clip = ""
 				_turn_cd = 2.0
+
+func _front_z_at(x: float) -> float:
+	if not BOW or BOW_SAG <= 0.0:
+		return _hz
+	var hx := TANK_W * 0.5 - GLASS_T
+	var radius := (hx * hx + BOW_SAG * BOW_SAG) / (2.0 * BOW_SAG)
+	var center_z := Z_FRONT + BOW_SAG - radius
+	return center_z + sqrt(maxf(radius * radius - x * x, 0.0))

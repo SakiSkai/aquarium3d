@@ -1,15 +1,28 @@
 extends CanvasLayer
-## Toggleable performance overlay (P key). Hidden by default.
+## Toggleable performance overlay (P key). Visible by default on startup.
 ## - FPS: frame counter refreshed every 0.5 s.
-## - 0.1% low FPS: worst-sample average over a 3600-frame delta ring (~60 s).
-## - VRAM: per-process usage via nvidia-smi, polled from ONE persistent
-##   background thread that is joined in _exit_tree() (clean shutdown, no
-##   stderr warnings, no leaked objects).
+## - 0.1% low FPS: mean FPS of the worst 0.1% frame deltas over a 3600-frame
+##   ring (~60 s window at 60 fps).
+## - VRAM (this process only):
+##   * Windows: the "GPU Process Memory" performance-counter object (PDH),
+##     queried via typeperf and matched against OS.get_process_id().
+##     nvidia-smi CANNOT report per-process memory under the WDDM driver
+##     model (every process shows [N/A]), so PDH is the primary source.
+##   * Fallback / non-Windows: nvidia-smi --query-compute-apps (works under
+##     TCC mode and on Linux).
+##   Polling runs on ONE persistent background thread, joined in
+##   _exit_tree() (clean shutdown, no leaked objects).
 
 const RING_SIZE := 3600
 const MIN_FRAMES := 600
 const VRAM_POLL_INTERVAL := 2.0
+## Give up only after this many consecutive failed polls, so a slow first
+## reading (GPU context not yet registered) doesn't kill the feature.
+const VRAM_MAX_FAILURES := 5
 const SMI_ARGS := ["--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits"]
+## Windows PDH counter: per-process dedicated GPU memory. The (*) wildcard in
+## the instance expands to every GPU-using process on the machine.
+const PDH_COUNTER := r"\GPU Process Memory(*)\Dedicated Usage"
 
 var _fps_label: Label
 var _low_label: Label
@@ -28,14 +41,16 @@ var _ring_count := 0
 # vram state (shared with the poll thread)
 var _vram_mutex := Mutex.new()
 var _vram_mib := -1.0 # -1 = no valid reading yet
-var _vram_available := true # nvidia-smi still usable
+var _vram_available := true # a poll backend is still producing readings
+var _vram_failures := 0 # consecutive failed polls
 var _vram_stop := false # set on shutdown; the worker thread checks it
 var _vram_thread: Thread
 var _vram_thread_started := false
+var _my_pid := 0
 
 func _ready() -> void:
 	layer = 11
-	visible = false
+	_my_pid = OS.get_process_id()
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
@@ -46,13 +61,13 @@ func _ready() -> void:
 	style.corner_radius_bottom_left = 6
 	style.corner_radius_bottom_right = 6
 	panel.add_theme_stylebox_override("panel", style)
-	# top-right corner with a 12 px margin, growing inward
+	# top-right corner with a 12 px margin, growing inward (down-left)
 	panel.anchor_left = 1.0
 	panel.anchor_right = 1.0
 	panel.anchor_top = 0.0
 	panel.anchor_bottom = 0.0
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_END
 	panel.offset_left = -12.0
 	panel.offset_right = -12.0
 	panel.offset_top = 12.0
@@ -74,6 +89,9 @@ func _ready() -> void:
 	_ring.resize(RING_SIZE)
 	for i in RING_SIZE:
 		_ring[i] = 0.0
+
+	# shown by default on startup
+	show_overlay()
 
 func _make_label(txt: String) -> Label:
 	var l := Label.new()
@@ -136,27 +154,29 @@ func _update_low_label() -> void:
 	if _ring_count < MIN_FRAMES:
 		_low_label.text = "0.1% LOW —"
 		return
-	var n := _ring_count
-	var worst_n := maxi(1, int(float(n) * 0.001))
-	# copy filled samples, sort, average the worst (largest deltas)
+	# Gather ONLY the filled part of the ring, oldest -> newest.
+	# (Before the ring wraps, filled samples occupy [0, _ring_count); the
+	# remaining slots are untouched 0.0 fillers and must not be averaged in.)
 	var samples: Array = []
-	if _ring_idx >= n:
-		samples = _ring.duplicate()
+	if _ring_count < RING_SIZE:
+		samples = _ring.slice(0, _ring_count)
 	else:
 		samples = _ring.slice(_ring_idx) # oldest part
 		samples.append_array(_ring.slice(0, _ring_idx))
-	samples.sort() # ascending
+	samples.sort() # ascending; the worst (largest) deltas end up last
+	# worst 0.1% of the window, at least one sample
+	var worst_n := maxi(1, int(float(samples.size()) * 0.001))
 	var sum := 0.0
-	for i in range(n - worst_n, n):
+	for i in range(samples.size() - worst_n, samples.size()):
 		sum += float(samples[i])
 	var avg_delta := sum / float(worst_n)
 	if avg_delta > 0.0:
-		_low_label.text = "0.1% LOW %d" % roundi(1.0 / avg_delta)
+		_low_label.text = "0.1%% LOW %d" % roundi(1.0 / avg_delta)
 	else:
 		_low_label.text = "0.1% LOW —"
 
 func _update_vram_label() -> void:
-	if not _vram_available:
+	if not _is_vram_available():
 		_vram_label.visible = false
 		return
 	_vram_mutex.lock()
@@ -170,17 +190,17 @@ func _update_vram_label() -> void:
 		_vram_label.text = "VRAM %d MiB" % roundi(mib)
 
 # ---------------------------------------------------------------- vram polling (persistent thread)
-## One worker thread polls nvidia-smi every 2 s while the overlay has been
-## shown at least once. It checks _vram_stop between short sleeps and is
-## joined in _exit_tree(), so shutdown is clean and nothing leaks.
+## One worker thread polls every 2 s while the overlay has been shown at
+## least once. It checks _vram_stop between short sleeps and is joined in
+## _exit_tree(), so shutdown is clean and nothing leaks.
 func _exit_tree() -> void:
 	_vram_stop = true
 	if _vram_thread_started:
 		_vram_thread.wait_to_finish()
-		_vram_thread_started = false
+	_vram_thread_started = false
 
 func _start_vram_poll() -> void:
-	if _vram_thread_started or not _vram_available:
+	if _vram_thread_started or not _is_vram_available():
 		return
 	_vram_thread_started = true
 	_vram_thread = Thread.new()
@@ -192,8 +212,8 @@ func _start_vram_poll() -> void:
 func _vram_poll_loop() -> void:
 	# runs on a background thread; never touch scene nodes here
 	while not _vram_stop:
-		_poll_smi_once()
-		if not _vram_available or _vram_stop:
+		_poll_vram_once()
+		if not _is_vram_available() or _vram_stop:
 			break
 		# sleep in short chunks so shutdown stays responsive
 		var slept := 0.0
@@ -201,19 +221,86 @@ func _vram_poll_loop() -> void:
 			OS.delay_msec(50)
 			slept += 0.05
 
-func _poll_smi_once() -> void:
-	var out: Array = []
-	var err := OS.execute("nvidia-smi", SMI_ARGS, out, true)
+func _poll_vram_once() -> void:
 	var mib := -1.0
-	if err == OK:
-		mib = _parse_smi(out)
+	if OS.get_name() == "Windows":
+		mib = _query_pdh_vram_mib()
+		if mib < 0.0:
+			# TCC-mode drivers / missing counters: try the NVIDIA query
+			mib = _query_nvidia_smi_mib()
+	else:
+		mib = _query_nvidia_smi_mib()
 	_vram_mutex.lock()
 	if mib >= 0.0:
 		_vram_mib = mib
+		_vram_failures = 0
 	else:
-		# missing / failed command: mark unavailable permanently
-		_vram_available = false
+		_vram_failures += 1
+		if _vram_failures >= VRAM_MAX_FAILURES:
+			_vram_available = false
 	_vram_mutex.unlock()
+
+# ---------------------------------------------------- backend: Windows PDH
+## Queries the per-process GPU memory performance counter via typeperf and
+## sums every instance belonging to our own PID. Returns MiB, or -1 on any
+## failure (missing typeperf, localized counter names, parse errors...).
+func _query_pdh_vram_mib() -> float:
+	var out: Array = []
+	var err := OS.execute("typeperf", [PDH_COUNTER, "-sc", "1"], out, true)
+	if err != OK:
+		return -1.0
+	return _parse_typeperf(out)
+
+func _parse_typeperf(out: Array) -> float:
+	# typeperf CSV: one header line "(PDH-CSV 4.0)","<counter path>",...
+	# followed by one line per sample: "<timestamp>","<value>",...
+	# Instance names look like: pid_1234_luid_0x00000000_0x0000DB1A_phys_0
+	var pid_marker := "pid_%d_" % _my_pid
+	var cols: Array = [] # header column indexes holding OUR process's memory
+	for chunk in out:
+		for line in String(chunk).split("\n"):
+			var l := line.strip_edges()
+			if l.is_empty():
+				continue
+			if l.begins_with("\"(PDH-CSV"):
+				var fields := _split_csv_row(l)
+				for i in range(1, fields.size()):
+					if pid_marker in fields[i]:
+						cols.append(i)
+				if cols.is_empty():
+					# our process has no GPU entry yet (or counters absent)
+					return -1.0
+				continue
+			if not cols.is_empty():
+				# first CSV data row: timestamp + one value per column
+				var fields := _split_csv_row(l)
+				var total := 0.0
+				var found := false
+				for c in cols:
+					if c < fields.size():
+						total += float(fields[c])
+						found = true
+				if found:
+					return total / (1024.0 * 1024.0)
+				return -1.0
+	return -1.0
+
+func _split_csv_row(line: String) -> Array:
+	var fields: Array = []
+	for f in line.split(",", false):
+		fields.append(f.replace("\"", ""))
+	return fields
+
+# ---------------------------------------------------- backend: nvidia-smi
+## Fallback for TCC-mode Windows drivers and non-Windows platforms.
+## NOTE: under the WDDM driver model (default on Windows) this returns
+## [N/A] for every process, which is exactly why PDH is preferred there.
+func _query_nvidia_smi_mib() -> float:
+	var out: Array = []
+	var err := OS.execute("nvidia-smi", SMI_ARGS, out, true)
+	if err != OK:
+		return -1.0
+	return _parse_smi(out)
 
 func _parse_smi(out: Array) -> float:
 	# rows: "pid, process_name, used_memory(MiB)"; output may be one blob or per-line
@@ -228,7 +315,7 @@ func _parse_smi(out: Array) -> float:
 			var pname := parts[1].strip_edges().to_lower()
 			var mib := float(String(parts[2]).strip_edges())
 			if mib <= 0.0:
-				continue
+				continue # covers "[N/A]" (WDDM) and empty readings
 			rows += 1
 			if first < 0.0:
 				first = mib
@@ -244,3 +331,9 @@ func _mark_vram_unavailable() -> void:
 	_vram_mutex.lock()
 	_vram_available = false
 	_vram_mutex.unlock()
+
+func _is_vram_available() -> bool:
+	_vram_mutex.lock()
+	var available := _vram_available
+	_vram_mutex.unlock()
+	return available

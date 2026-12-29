@@ -2,6 +2,30 @@
 shader_type spatial;
 render_mode cull_back;
 
+uniform float sand_events[80]; // 16 * (x, z, t0, strength, radius)
+uniform float sand_time = 0.0;
+uniform sampler2D pebble_albedo_tex : source_color, hint_default_white, filter_linear_mipmap;
+uniform sampler2D pebble_normal_tex : hint_normal, filter_linear_mipmap;
+varying vec3 sand_world_pos;
+
+void vertex() {
+	sand_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float displacement = 0.0;
+	for (int i = 0; i < 16; i++) {
+		float strength = sand_events[i * 5 + 3];
+		float age = sand_time - sand_events[i * 5 + 2];
+		if (strength <= 0.0 || age < 0.0 || age > 2.2) continue;
+		vec2 center = vec2(sand_events[i * 5], sand_events[i * 5 + 1]);
+		float radius = sand_events[i * 5 + 4];
+		float d = distance(sand_world_pos.xz, center);
+		float bowl = exp(-d * d / max(radius * radius, 0.00001));
+		float rim = exp(-abs(d - radius * 1.35) * 90.0);
+		float settle = exp(-age * 1.35);
+		displacement += strength * settle * (-0.00045 * bowl + 0.00022 * rim);
+	}
+	VERTEX.y += clamp(displacement, -0.0006, 0.0004);
+}
+
 uniform sampler2D albedo_tex : source_color, hint_default_white, filter_linear_mipmap;
 uniform sampler2D nrm_tex : hint_normal, filter_linear_mipmap;
 uniform sampler2D rough_tex : hint_default_white, filter_linear_mipmap;
@@ -43,12 +67,16 @@ float caustic_pattern(vec2 p, float t) {
 void fragment() {
 	vec2 suv = UV * uv_scale;
 	vec3 base = texture(albedo_tex, suv).rgb;
+	vec3 pebble_detail = texture(pebble_albedo_tex, suv * 3.2).rgb;
+	base = mix(base, base * (0.72 + pebble_detail * 0.55), 0.14);
 	float caus = caustic_pattern(suv * caustic_scale, TIME * caustic_speed) * caustic_strength;
 	vec3 col = base * (0.85 + caus * caustic_color);
 	ALBEDO = col;
 	EMISSION = caustic_color * caus * 0.25;
 	// Normal-mapped ripple detail folded into the geometry normal.
 	vec3 map_n = texture(nrm_tex, suv).xyz * 2.0 - 1.0;
+	vec3 pebble_n = texture(pebble_normal_tex, suv * 3.2).xyz * 2.0 - 1.0;
+	map_n = mix(map_n, normalize(map_n + pebble_n * 0.35), 0.18);
 	vec3 g_n = normalize(NORMAL + vec3(map_n.x, 0.0, map_n.y) * normal_strength);
 	NORMAL = g_n;
 	ROUGHNESS = clamp(texture(rough_tex, suv).r * roughness + 0.05, 0.05, 1.0);
